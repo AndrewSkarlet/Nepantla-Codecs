@@ -16,6 +16,10 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --all-targets
+      - run: |
+          for format in ac3 dts; do
+            cargo clippy --all-targets --no-default-features --features $format
+          done
       - run: cargo test
       - run: cargo doc --no-deps
 

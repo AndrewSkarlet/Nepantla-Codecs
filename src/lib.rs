@@ -23,12 +23,16 @@
 #![warn(missing_docs)]
 
 mod audio;
+#[allow(dead_code)] // Each format needs a part of it
 mod bits;
 mod error;
+#[cfg(feature = "ac3")]
 mod mdct;
 
 #[cfg(feature = "ac3")]
 pub mod ac3;
+#[cfg(feature = "dts")]
+pub mod dts;
 
 pub use audio::{AudioBuffer, Channels};
 pub use error::{Error, Result};

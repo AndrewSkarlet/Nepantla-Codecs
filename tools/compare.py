@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Compares the AC-3 decoder with ffmpeg, which it runs as another program.
+"""Compares the decoders with ffmpeg, which it runs as another program.
 
     cargo build --release --example decode
     python3 tools/compare.py FILE.ac3 [FILE.eac3 ...]
 
 For each channel it gives how far below the audio the difference is, in dB. With most files it cannot go over 30 or
-50 dB, and it is not an error: the standard asks for random noise where there are no bits, and each decoder has its
+50 dB in AC-3, and it is not an error: the standard asks for random noise where there are no bits, and each decoder has its
 own. It needs numpy.
 """
 

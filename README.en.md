@@ -9,8 +9,10 @@ Audio decoders in pure Rust: no dependencies, no C and no `unsafe`. They were bo
 |---|---|---|
 | AC-3 (Dolby Digital) | Everything, from mono to 5.1 | ETSI TS 102 366 |
 | E-AC-3 (Dolby Digital Plus) | From mono to 7.1 and more, with coupling, spectral extension and the hybrid transform | ETSI TS 102 366, annex E |
+| DTS | The core, from mono to 5.1. **Almost every real file needs a table that is not here**: see below | ETSI TS 102 114 |
+| DTS-HD Master Audio | Lossless, the same as the original up to 96 kHz, if it has no DTS core. With one, almost | ETSI TS 102 114, clauses 7 and 8 |
 
-On the way: DTS and DTS-HD, Musepack, Speex and AMR.
+On the way: Musepack, Speex and AMR.
 
 ## Using it
 
@@ -19,7 +21,7 @@ On the way: DTS and DTS-HD, Musepack, Speex and AMR.
 nepantla-codecs = { git = "https://github.com/AndrewSkarlet/Nepantla-Codecs" }
 ```
 
-A raw file (`.ac3`, `.eac3`):
+A raw file (`.ac3`, `.eac3`; a `.dts` is the same, with `dts::Frames` and `dts::Decoder`):
 
 ```rust
 use nepantla_codecs::ac3::{AccessUnits, Decoder};
@@ -53,14 +55,31 @@ cargo run --release --example decode -- song.ac3 song.wav
 - **Channels.** All of them come out, with no mix to stereo, in the order of a WAV file.
 - **Damaged data.** A frame with a wrong check sum is an error, and the next one goes on. No file should ever cause a
   `panic`: if one does, it is a bug.
-- **What is missing.** The processing of the noise before transients (E.2.7), which is an optional improvement. Atmos
+- **What is missing in AC-3.** The processing of the noise before transients (E.2.7), which is an optional improvement. Atmos
   objects are not decoded: the 5.1 or 7.1 mix that goes with them is.
+
+### DTS
+
+- **The missing table.** The standard describes two tables and leaves them out "due to their size" (D.10): the prediction
+  coefficients and the vectors of the highest frequencies. Of 21 files with a core made with DTS encoders, **all 21** use
+  the first one. Without it, those frames give `Error::Unsupported`. This library does not have them, because I found no source whose origin is
+  clear; whoever has them can give them to the decoder with `set_codebooks`. Files from free encoders, like the one of ffmpeg,
+  do not usually need them.
+- **DTS-HD Master Audio.** `AudioBuffer::lossless_bits` says whether the samples are exactly the original ones. They are when
+  there is no core. When there is one, the lossless part is the difference from *that* core, calculated with whole numbers in a
+  way that the standard does not explain: it is some 126 dB below full scale (68 dB in the LFE, which also has a filter that is
+  not in the standard).
+- **When only the core is heard.** With DTS-ES, DTS 96/24, DTS-HD High Resolution, and Master Audio at a higher rate than its
+  core. DTS Express has no core, and is not decoded. Of 192 kHz it gives half, 96 kHz, as the standard allows.
+- **In a WAV or a CD**, DTS has its bytes the other way round or goes in words of 14 bits: `Packing` knows them.
 
 ## How it is made
 
 - Written from the public standards; the comments say which clause each thing comes from. There is no GPL or LGPL code.
 - Compared with ffmpeg, only as a separate program, and with a file decoded by Nero. Without the random noise that the
   standard asks for, AC-3 matches ffmpeg from 90 to 140 dB below the audio. `tools/compare.py` does it with your files.
+- The core of DTS matches ffmpeg from 100 to 126 dB below the audio in the test files. With the tables of D.10, put there only to
+  check it, it is some 135 dB below full scale in real ones.
 - Enhanced coupling of E-AC-3, the phase flags of coupling and the bit allocation deltas follow the standard, but I found
   no file that uses them to check them.
 
@@ -73,5 +92,5 @@ cargo test
 [MPL-2.0](LICENSE): you can use it in programs of any licence, closed ones too; changes to these files are published
 under the same licence. The licence is about the code: it says nothing about the patents there may be in your country.
 
-Dolby, Dolby Digital and Dolby Digital Plus are trademarks of Dolby Laboratories, which has nothing to do with this
-project.
+Dolby, Dolby Digital and Dolby Digital Plus are trademarks of Dolby Laboratories. DTS and DTS-HD Master Audio are trademarks of
+DTS, Inc. Neither of them has anything to do with this project.

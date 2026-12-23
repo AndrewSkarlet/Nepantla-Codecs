@@ -1,37 +1,64 @@
-//! Decodes a raw AC-3 or E-AC-3 file to WAV, in 32-bit floating point:
+//! Decodes a raw file to WAV, in 32-bit floating point. It knows which format it is by its first bytes:
 //!
 //! ```sh
-//! cargo run --release --example decode -- song.ac3 song.wav
+//! cargo run --release --example decode -- song.dts song.wav
 //! ```
+//!
+//! Most DTS files also need the two tables that the standard leaves out (see `dts::Codebooks`): they go in a file that
+//! is the third argument.
 
-use nepantla_codecs::ac3::{AccessUnits, Decoder};
-use std::error::Error;
+use nepantla_codecs::{ac3, dts, AudioBuffer, Channels, Result};
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
-    let [_, input, output] = args.as_slice() else { return Err("usage: decode INPUT.ac3 OUTPUT.wav".into()) };
+    let [_, input, output, tables @ ..] = args.as_slice() else {
+        return Err("usage: decode INPUT OUTPUT.wav [DTS_TABLES]".into());
+    };
     let data = std::fs::read(input)?;
-    let mut decoder = Decoder::new();
-    let (mut samples, mut format, mut damaged) = (Vec::new(), None, 0);
-    for unit in AccessUnits::new(&data) {
-        match decoder.decode(unit) {
+    let mut song = Song::default();
+    if let Some(packing) = dts::Packing::detect(&data) {
+        let mut decoder = dts::Decoder::new();
+        if let Some(tables) = tables.first() {
+            let tables = dts::Codebooks::from_bytes(&std::fs::read(tables)?).ok_or("those are not the tables")?;
+            decoder.set_codebooks(tables.into());
+        }
+        for frame in dts::Frames::new(&packing.unpack(&data)) {
+            song.add(decoder.decode(frame));
+        }
+    } else {
+        let mut decoder = ac3::Decoder::new();
+        for unit in ac3::AccessUnits::new(&data) {
+            song.add(decoder.decode(unit));
+        }
+    }
+    let (rate, channels) = song.format.ok_or("there is nothing to decode in that file")?;
+    let (count, damaged) = (channels.count(), song.damaged);
+    let seconds = song.samples.len() as f64 / count as f64 / rate as f64;
+    println!("{rate} Hz, {channels:?}, {seconds:.2} s, {damaged} damaged");
+    std::fs::write(output, wav(rate, count as u16, channels.bits(), &song.samples))?;
+    Ok(())
+}
+
+#[derive(Default)]
+struct Song {
+    format: Option<(u32, Channels)>,
+    samples: Vec<f32>,
+    damaged: usize,
+}
+
+impl Song {
+    fn add(&mut self, frame: Result<&AudioBuffer>) {
+        match frame {
             Ok(audio) => {
-                format.get_or_insert((audio.sample_rate(), audio.channels()));
-                samples.extend_from_slice(audio.samples());
+                self.format.get_or_insert((audio.sample_rate(), audio.channels()));
+                self.samples.extend_from_slice(audio.samples());
             }
             Err(error) => {
                 eprintln!("a frame could not be decoded: {error}");
-                damaged += 1;
+                self.damaged += 1;
             }
         }
     }
-    let (rate, channels) = format.ok_or("there is no AC-3 in that file")?;
-    println!(
-        "{rate} Hz, {channels:?}, {:.2} s, {damaged} damaged",
-        samples.len() as f64 / channels.count() as f64 / rate as f64
-    );
-    std::fs::write(output, wav(rate, channels.count() as u16, channels.bits(), &samples))?;
-    Ok(())
 }
 
 /// A WAV with the position of its channels (`WAVE_FORMAT_EXTENSIBLE`)

@@ -4,17 +4,31 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
 license = "MPL-2.0"
-description = "Audio decoders in pure Rust, written from the public standards: AC-3 and E-AC-3"
+description = "Audio decoders in pure Rust, written from the public standards: AC-3, E-AC-3 and DTS"
 repository = "https://github.com/AndrewSkarlet/Nepantla-Codecs"
 readme = "README.md"
-keywords = ["audio", "decoder", "ac3", "eac3"]
+keywords = ["audio", "decoder", "ac3", "eac3", "dts"]
 categories = ["multimedia::audio", "multimedia::encoding"]
 exclude = ["/tools", "/.github"]
 
 [features]
-default = ["ac3"]
+default = ["ac3", "dts"]
 # AC-3 (Dolby Digital) and E-AC-3 (Dolby Digital Plus)
 ac3 = []
+# DTS (Coherent Acoustics) and DTS-HD Master Audio
+dts = []
+
+[[example]]
+name = "decode"
+required-features = ["ac3", "dts"]
+
+[[test]]
+name = "ac3"
+required-features = ["ac3"]
+
+[[test]]
+name = "dts"
+required-features = ["dts"]
 
 [profile.test]
 opt-level = 2

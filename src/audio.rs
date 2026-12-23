@@ -132,6 +132,7 @@ pub struct AudioBuffer {
     pub(crate) sample_rate: u32,
     pub(crate) channels: Channels,
     pub(crate) samples: Vec<f32>,
+    pub(crate) lossless_bits: Option<u8>,
 }
 
 impl AudioBuffer {
@@ -148,6 +149,12 @@ impl AudioBuffer {
     /// The samples, interleaved. Full scale is ±1.0, but a lossy codec can go over it: they are not clipped
     pub fn samples(&self) -> &[f32] {
         &self.samples
+    }
+
+    /// If the samples are exactly the ones that were encoded, how many bits they had. Multiplied by 2^(bits - 1),
+    /// each one is a whole number
+    pub fn lossless_bits(&self) -> Option<u8> {
+        self.lossless_bits
     }
 
     /// Samples of each channel
