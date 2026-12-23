@@ -632,8 +632,18 @@ impl<R: Read + Seek> Reader<R> {
                 }
             }
         }
-        self.go_to_cluster(wanted)?;
-        self.walk_to(track, time)
+        // In the cluster of that time the first packet of the track can be a later one: then it is in one of those before it
+        let [last, before] = self.clusters_until(wanted)?;
+        let mut found = None;
+        for place in [last, before, self.first_cluster] {
+            self.waiting.clear();
+            (self.at, self.cluster) = (place, None);
+            found = self.walk_to(track, time)?;
+            if place == self.first_cluster || found.is_some_and(|found| found <= time) {
+                break;
+            }
+        }
+        Ok(found)
     }
 
     /// `false` if there is no cluster there
@@ -658,9 +668,10 @@ impl<R: Read + Seek> Reader<R> {
         Ok(true)
     }
 
-    /// Without an index: goes from one cluster to the next one, looking only at their times
-    fn go_to_cluster(&mut self, wanted: u64) -> Result<()> {
-        let (mut at, mut best) = (self.first_cluster, self.first_cluster);
+    /// Without an index: goes from one cluster to the next one, looking only at their times. Gives the last one that starts
+    /// before a time, or then, and the one before it
+    fn clusters_until(&mut self, wanted: u64) -> Result<[u64; 2]> {
+        let (mut at, mut best) = (self.first_cluster, [self.first_cluster; 2]);
         let mut cluster = None;
         while let Some(e) = self.element(at)? {
             if e.id == id::CLUSTER {
@@ -673,7 +684,7 @@ impl<R: Read + Seek> Reader<R> {
                     if unsigned(self.source.bytes(e.start, size)?) > wanted {
                         break;
                     }
-                    best = place;
+                    best = [place, best[0]];
                     if let Some(end) = end {
                         at = end;
                         continue;
@@ -684,9 +695,7 @@ impl<R: Read + Seek> Reader<R> {
             }
             at = e.end.unwrap_or(u64::MAX);
         }
-        self.waiting.clear();
-        (self.at, self.cluster) = (best, None);
-        Ok(())
+        Ok(best)
     }
 
     /// From here on, the packet that is heard at a time

@@ -201,6 +201,29 @@ fn it_undoes_the_lacing() {
     }
 }
 
+/// The packet of a track that is being heard can be in a cluster that is before the one of that time
+#[test]
+fn it_seeks_with_other_tracks_in_the_middle() {
+    let audio = |time| block(2, time, 0, &[time as u8]);
+    let video = || block(1, 0, 0, b"image");
+    let clusters =
+        [(0, vec![audio(0), audio(40)]), (50, vec![video()]), (70, vec![video(), audio(20)]), (100, vec![audio(0)])];
+    for live in [false, true] {
+        let data = build(&[], &clusters, live);
+        let mut reader = open(&data);
+        for (time, found) in
+            [(0, 0), (39, 0), (40, 40), (55, 40), (75, 40), (89, 40), (90, 90), (99, 90), (100, 100), (120, 100)]
+        {
+            assert_eq!(reader.seek(2, time), Ok(Some(found)), "{time}");
+            assert_eq!(
+                reader.next_packet().unwrap().unwrap().data,
+                [if found == 90 { 20 } else { found as u8 % 100 }],
+                "{time}"
+            );
+        }
+    }
+}
+
 /// What goes next to the packets, also from a file that is cut short and from one that has it at the end
 #[test]
 fn it_gives_the_file_without_its_packets() {
