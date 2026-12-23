@@ -80,9 +80,9 @@ fn sound(frames: &[Frame]) -> Vec<f32> {
     all
 }
 
-fn rest(decoder: &mut Decoder<Cursor<Vec<u8>>>) -> Vec<f32> {
+fn rest(reader: &mut Reader<Cursor<Vec<u8>>>) -> Vec<f32> {
     let mut all = Vec::new();
-    while let Some(audio) = decoder.next_frame().unwrap() {
+    while let Some(audio) = reader.next_frame().unwrap() {
         all.extend_from_slice(audio.samples());
     }
     all
@@ -96,7 +96,7 @@ fn version_7_is_read_and_can_be_searched() {
     let expected = &expected[DELAY as usize * 2..];
     // How many samples the last frame has. With many, some of them come out after it
     for last in [None, Some(100), Some(1000), Some(1152)] {
-        let mut decoder = Decoder::open(Cursor::new(file(&written, last, None))).unwrap();
+        let mut decoder = Reader::open(Cursor::new(file(&written, last, None))).unwrap();
         let samples = 149 * 1152 + last.unwrap_or(1152 - 481) as usize;
         let info = decoder.info().clone();
         assert_eq!((info.stream_version, info.sample_rate, info.frames), (7, 48_000, samples as u64));
@@ -116,7 +116,7 @@ fn version_7_is_read_and_can_be_searched() {
 fn version_7_uses_the_frame_after_the_last_one() {
     let written = frames(4);
     let expected = sound(&written);
-    let mut decoder = Decoder::open(Cursor::new(file(&written[..3], Some(1000), Some(&written[3])))).unwrap();
+    let mut decoder = Reader::open(Cursor::new(file(&written[..3], Some(1000), Some(&written[3])))).unwrap();
     let samples = 2 * 1152 + 1000;
     assert!(rest(&mut decoder) == expected[DELAY as usize * 2..][..samples * 2]);
 }
@@ -131,7 +131,7 @@ fn a_damaged_frame_of_version_7_does_not_stop_the_rest() {
         let mut data = whole.clone();
         let at = 28 + random.below(data.len() as u32 - 28) as usize;
         data[at] ^= 1 << random.below(8);
-        let mut decoder = Decoder::open(Cursor::new(data)).unwrap();
+        let mut decoder = Reader::open(Cursor::new(data)).unwrap();
         let mut calls = 0;
         loop {
             calls += 1;

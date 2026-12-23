@@ -8,12 +8,12 @@
 //! module. It gives the same samples as that library.
 //!
 //! ```no_run
-//! use nepantla_codecs::musepack::Decoder;
+//! use nepantla_codecs::musepack::Reader;
 //!
-//! let mut decoder = Decoder::open(std::fs::File::open("song.mpc")?)?;
-//! println!("{} Hz, {} frames", decoder.info().sample_rate, decoder.info().frames);
-//! decoder.seek(44_100)?;
-//! while let Some(audio) = decoder.next_frame()? {
+//! let mut reader = Reader::open(std::fs::File::open("song.mpc")?)?;
+//! println!("{} Hz, {} frames", reader.info().sample_rate, reader.info().frames);
+//! reader.seek(44_100)?;
+//! while let Some(audio) = reader.next_frame()? {
 //!     // audio.samples()
 //! }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
@@ -70,8 +70,8 @@ pub struct ReplayGain {
     pub album_peak: Option<f32>,
 }
 
-/// Decodes a Musepack file
-pub struct Decoder<R> {
+/// Reads a Musepack file
+pub struct Reader<R> {
     source: Source<R>,
     info: Info,
     /// Where the first byte of the stream is, after an ID3v2 tag
@@ -100,7 +100,7 @@ pub struct Decoder<R> {
     out: AudioBuffer,
 }
 
-impl<R: Read + Seek> Decoder<R> {
+impl<R: Read + Seek> Reader<R> {
     /// Reads the header of a file
     pub fn open(reader: R) -> Result<Self> {
         let mut source = Source::new(reader);

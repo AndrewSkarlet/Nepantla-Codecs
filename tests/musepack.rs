@@ -5,7 +5,7 @@
 //! Musepack of version 8 with the files of `tests/musepack`, which are tones and noise made for this (see its README).
 //! Version 7 is in `src/musepack/tests.rs`
 
-use nepantla_codecs::musepack::{Decoder, Info};
+use nepantla_codecs::musepack::{Info, Reader};
 use nepantla_codecs::{Channels, Error};
 use std::io::Cursor;
 
@@ -14,25 +14,25 @@ fn file(name: &str) -> Vec<u8> {
 }
 
 /// All the samples from where it is
-fn rest(decoder: &mut Decoder<Cursor<Vec<u8>>>) -> Vec<f32> {
+fn rest(reader: &mut Reader<Cursor<Vec<u8>>>) -> Vec<f32> {
     let mut all = Vec::new();
-    while let Some(audio) = decoder.next_frame().unwrap() {
+    while let Some(audio) = reader.next_frame().unwrap() {
         assert!(audio.frames() > 0 && audio.frames() <= 1152);
         all.extend_from_slice(audio.samples());
     }
     all
 }
 
-fn open(data: Vec<u8>) -> Decoder<Cursor<Vec<u8>>> {
-    Decoder::open(Cursor::new(data)).unwrap()
+fn open(data: Vec<u8>) -> Reader<Cursor<Vec<u8>>> {
+    Reader::open(Cursor::new(data)).unwrap()
 }
 
 /// The same samples as libmpcdec, up to the rounding to 16 bits
 #[test]
 fn it_gives_the_same_as_the_original_library() {
     for (name, rate, frames) in [("standard_44100", 44_100, 26_460), ("noise_48000", 48_000, 19_200)] {
-        let mut decoder = open(file(&format!("{name}.mpc")));
-        let info = decoder.info().clone();
+        let mut reader = open(file(&format!("{name}.mpc")));
+        let info = reader.info().clone();
         let expected = Info {
             stream_version: 8,
             sample_rate: rate,
@@ -41,9 +41,9 @@ fn it_gives_the_same_as_the_original_library() {
             replay_gain: Default::default(),
         };
         assert_eq!(info, expected, "{name}");
-        let samples = rest(&mut decoder);
+        let samples = rest(&mut reader);
         assert_eq!(samples.len() as u64, frames * 2, "{name}");
-        assert_eq!(decoder.next_frame(), Ok(None));
+        assert_eq!(reader.next_frame(), Ok(None));
         for (i, (x, e)) in samples.iter().zip(file(&format!("{name}.s16")).chunks_exact(2)).enumerate() {
             let e = i16::from_le_bytes([e[0], e[1]]) as f32;
             assert!((x * 32768.0 - e).abs() < 0.51, "{name}: sample {i} is {} and not {e}", x * 32768.0);
@@ -59,15 +59,15 @@ fn a_seek_gives_the_same_samples() {
     let table = data.windows(2).position(|w| w == b"SO").unwrap();
     without_table[table..table + 2].copy_from_slice(b"XX");
     for data in [data, without_table] {
-        let mut decoder = open(data);
-        let all = rest(&mut decoder);
+        let mut reader = open(data);
+        let all = rest(&mut reader);
         for frame in [0, 1, 671, 672, 5000, 26_459, 26_000, 12_345, 1152 * 4, 1152 * 4 - 481] {
-            decoder.seek(frame).unwrap();
-            assert!(rest(&mut decoder) == all[frame as usize * 2..], "{frame}");
+            reader.seek(frame).unwrap();
+            assert!(rest(&mut reader) == all[frame as usize * 2..], "{frame}");
         }
         for frame in [26_460, u64::MAX] {
-            decoder.seek(frame).unwrap();
-            assert_eq!(decoder.next_frame(), Ok(None));
+            reader.seek(frame).unwrap();
+            assert_eq!(reader.next_frame(), Ok(None));
         }
     }
 }
@@ -88,18 +88,18 @@ fn tags_and_other_packets_are_skipped() {
     }
     other.extend(&data[gain + 12..]);
     other.extend(b"APETAGEX and more");
-    let mut decoder = open(other);
-    let gain = decoder.info().replay_gain;
+    let mut reader = open(other);
+    let gain = reader.info().replay_gain;
     assert!((gain.track_gain.unwrap() + 7.5).abs() < 0.01 && (gain.track_peak.unwrap() - 0.5).abs() < 0.001);
     assert_eq!((gain.album_gain, gain.album_peak), (None, None));
     // The table is of the file without the new packet, so it is not right and is not used
-    decoder.seek(20_000).unwrap();
-    assert!(rest(&mut decoder) == all[40_000..]);
+    reader.seek(20_000).unwrap();
+    assert!(rest(&mut reader) == all[40_000..]);
 }
 
 #[test]
 fn what_is_not_right_is_an_error_and_never_a_panic() {
-    let error = |data: &[u8]| Decoder::open(Cursor::new(data.to_vec())).err();
+    let error = |data: &[u8]| Reader::open(Cursor::new(data.to_vec())).err();
     assert_eq!(error(b""), Some(Error::Truncated));
     assert_eq!(error(&[0; 100]), Some(Error::Invalid("that is not Musepack")));
     assert_eq!(
@@ -131,14 +131,14 @@ fn what_is_not_right_is_an_error_and_never_a_panic() {
             if next() % 4 == 0 {
                 data.truncate(20 + next() % (data.len() - 20));
             }
-            let Ok(mut decoder) = Decoder::open(Cursor::new(data)) else { continue };
+            let Ok(mut reader) = Reader::open(Cursor::new(data)) else { continue };
             let (mut calls, mut errors) = (0, 0);
             for frame in [0, 9000] {
-                let _ = decoder.seek(frame);
+                let _ = reader.seek(frame);
                 loop {
                     calls += 1;
                     assert!(calls < 1000, "it has to end");
-                    match decoder.next_frame() {
+                    match reader.next_frame() {
                         Ok(Some(audio)) => assert!(audio.samples().iter().all(|s| s.is_finite())),
                         Ok(None) => break,
                         Err(_) => errors += 1,

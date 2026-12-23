@@ -13,8 +13,9 @@ programa.
 | DTS | El núcleo, de mono a 5.1. **A casi todos los archivos reales les falta una tabla**: ver abajo | ETSI TS 102 114 |
 | DTS-HD Master Audio | Sin pérdida, idéntico al original hasta 96 kHz, si no lleva núcleo DTS. Con núcleo, casi | ETSI TS 102 114, apartados 7 y 8 |
 | Musepack | Las versiones 7 y 8, con saltos y con la duración exacta | Pasado a Rust desde libmpcdec (BSD) |
+| Speex | Todos sus modos, de 8 a 32 kHz y más, mono y estéreo, con saltos y la duración exacta | Pasado a Rust desde libspeex (BSD) |
 
-En camino: Speex y AMR.
+En camino: AMR.
 
 ## Usarla
 
@@ -38,12 +39,13 @@ for unidad in AccessUnits::new(&datos) {
 
 Dentro de un contenedor (Matroska, MP4), cada paquete va tal cual a `decode`. Al saltar a otro sitio, `reset`.
 
-Musepack tiene su propio contenedor, así que se abre el archivo entero:
+Musepack tiene su propio contenedor, y Speex va en un Ogg, así que se abre el archivo entero (con `musepack::Reader` o con
+`speex::Reader`):
 
 ```rust
-let mut decodificador = nepantla_codecs::musepack::Decoder::open(std::fs::File::open("cancion.mpc")?)?;
-decodificador.seek(44_100)?;
-while let Some(audio) = decodificador.next_frame()? {
+let mut lector = nepantla_codecs::musepack::Reader::open(std::fs::File::open("cancion.mpc")?)?;
+lector.seek(44_100)?;
+while let Some(audio) = lector.next_frame()? {
     // ...
 }
 ```
@@ -89,6 +91,8 @@ cargo run --release --example decode -- cancion.ac3 cancion.wav
 - AC-3 y DTS están escritos desde las normas públicas; los comentarios dicen de qué apartado sale cada cosa. Lo pasado a Rust
   desde otras bibliotecas viene solo de las que tienen licencias permisivas. No lleva código GPL ni LGPL.
 - Musepack da las mismas muestras que libmpcdec: en 14 archivos, la diferencia mayor es de 6·10⁻⁷, el redondeo de los `f32`.
+- Speex coincide con libspeex a unos 95 dB o más por debajo del audio en todos los modos. No tiene lo que esa biblioteca usa
+  en las llamadas para disimular los paquetes perdidos.
 - Comparada con ffmpeg, usado solo como programa aparte, y con una decodificación de Nero. Sin el ruido aleatorio que pide
   la norma, AC-3 coincide con ffmpeg entre 90 y 140 dB por debajo del audio. `tools/compare.py` hace esa comparación con
   tus archivos.

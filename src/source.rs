@@ -24,6 +24,13 @@ impl<R: Read + Seek> Source<R> {
         Self { reader, at: None, buffer: Vec::new(), start: 0 }
     }
 
+    /// How many bytes the file has
+    #[allow(dead_code)] // Not every format needs it
+    pub fn length(&mut self) -> Result<u64> {
+        self.at = None;
+        Ok(self.reader.seek(SeekFrom::End(0))?)
+    }
+
     /// The bytes from `from`, or fewer if the file ends before
     pub fn bytes(&mut self, from: u64, count: usize) -> Result<&[u8]> {
         let end = self.start + self.buffer.len() as u64;

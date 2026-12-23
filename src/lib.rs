@@ -28,7 +28,9 @@ mod bits;
 mod error;
 #[cfg(feature = "ac3")]
 mod mdct;
-#[cfg(feature = "musepack")]
+#[cfg(feature = "speex")]
+mod ogg;
+#[cfg(any(feature = "musepack", feature = "speex"))]
 mod source;
 
 #[cfg(feature = "ac3")]
@@ -37,6 +39,8 @@ pub mod ac3;
 pub mod dts;
 #[cfg(feature = "musepack")]
 pub mod musepack;
+#[cfg(feature = "speex")]
+pub mod speex;
 
 pub use audio::{AudioBuffer, Channels};
 pub use error::{Error, Result};
