@@ -12,9 +12,11 @@ categories = ["multimedia::audio", "multimedia::encoding"]
 exclude = ["/tools", "/.github"]
 
 [features]
-default = ["ac3", "amr", "dts", "musepack", "speex"]
+default = ["ac3", "adpcm", "amr", "dts", "musepack", "speex"]
 # AC-3 (Dolby Digital) and E-AC-3 (Dolby Digital Plus)
 ac3 = []
+# ADPCM of the IMA and of Microsoft, in WAV files
+adpcm = []
 # AMR and AMR-WB. Under the Apache License 2.0 of the library it comes from
 amr = []
 # DTS (Coherent Acoustics) and DTS-HD Master Audio
@@ -26,11 +28,15 @@ speex = []
 
 [[example]]
 name = "decode"
-required-features = ["ac3", "amr", "dts", "musepack", "speex"]
+required-features = ["ac3", "adpcm", "amr", "dts", "musepack", "speex"]
 
 [[test]]
 name = "ac3"
 required-features = ["ac3"]
+
+[[test]]
+name = "adpcm"
+required-features = ["adpcm"]
 
 [[test]]
 name = "amr"

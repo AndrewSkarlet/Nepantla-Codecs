@@ -11,6 +11,7 @@ Audio decoders in pure Rust: no dependencies, no C and no `unsafe`. They were bo
 | E-AC-3 (Dolby Digital Plus) | From mono to 7.1 and more, with coupling, spectral extension and the hybrid transform | ETSI TS 102 366, annex E |
 | DTS | The core, from mono to 5.1. **Almost every real file needs a table that is not here**: see below | ETSI TS 102 114 |
 | DTS-HD Master Audio | Lossless, the same as the original up to 96 kHz, if it has no DTS core. With one, almost | ETSI TS 102 114, clauses 7 and 8 |
+| ADPCM | The ones of the IMA and of Microsoft, in WAV, with exact seeks | Microsoft, *Multimedia Data Standards Update* |
 | Musepack | Stream versions 7 and 8, with exact seeks and length | Ported to Rust from libmpcdec (BSD) |
 | AMR | Narrowband (`.amr`, 8 kHz) and wideband (`.awb`, 16 kHz), with seeks and the exact length | Ported to Rust from opencore-amr (Apache 2.0) |
 | Speex | All its modes, from 8 to 32 kHz and more, mono and stereo, with seeks and the exact length | Ported to Rust from libspeex (BSD) |
@@ -22,7 +23,7 @@ Audio decoders in pure Rust: no dependencies, no C and no `unsafe`. They were bo
 nepantla-codecs = { git = "https://github.com/AndrewSkarlet/Nepantla-Codecs" }
 ```
 
-A file (with `ac3::Reader`, `amr::Reader`, `musepack::Reader` or `speex::Reader`):
+A file (with `ac3::Reader`, `adpcm::Reader`, `amr::Reader`, `musepack::Reader` or `speex::Reader`):
 
 ```rust
 let mut reader = nepantla_codecs::ac3::Reader::open(std::fs::File::open("song.ac3")?)?;

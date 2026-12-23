@@ -7,7 +7,7 @@
 //! Most DTS files also need the two tables that the standard leaves out (see `dts::Codebooks`): they go in a file that
 //! is the third argument.
 
-use nepantla_codecs::{ac3, amr, dts, musepack, speex, AudioBuffer, Channels, Result};
+use nepantla_codecs::{ac3, adpcm, amr, dts, musepack, speex, AudioBuffer, Channels, Result};
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
@@ -32,6 +32,11 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         }
     } else if data.starts_with(b"OggS") {
         let mut reader = speex::Reader::open(std::io::Cursor::new(&data))?;
+        while let Some(frame) = reader.next_frame().transpose() {
+            song.add(frame);
+        }
+    } else if data.starts_with(b"RIFF") {
+        let mut reader = adpcm::Reader::open(std::io::Cursor::new(&data))?;
         while let Some(frame) = reader.next_frame().transpose() {
             song.add(frame);
         }

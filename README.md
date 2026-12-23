@@ -12,6 +12,7 @@ programa.
 | E-AC-3 (Dolby Digital Plus) | De mono a 7.1 y más, con acople, extensión espectral y transformada híbrida | ETSI TS 102 366, anexo E |
 | DTS | El núcleo, de mono a 5.1. **A casi todos los archivos reales les falta una tabla**: ver abajo | ETSI TS 102 114 |
 | DTS-HD Master Audio | Sin pérdida, idéntico al original hasta 96 kHz, si no lleva núcleo DTS. Con núcleo, casi | ETSI TS 102 114, apartados 7 y 8 |
+| ADPCM | El de la IMA y el de Microsoft, en WAV, con saltos exactos | Microsoft, *Multimedia Data Standards Update* |
 | Musepack | Las versiones 7 y 8, con saltos y con la duración exacta | Pasado a Rust desde libmpcdec (BSD) |
 | AMR | De banda estrecha (`.amr`, 8 kHz) y ancha (`.awb`, 16 kHz), con saltos y la duración exacta | Pasado a Rust desde opencore-amr (Apache 2.0) |
 | Speex | Todos sus modos, de 8 a 32 kHz y más, mono y estéreo, con saltos y la duración exacta | Pasado a Rust desde libspeex (BSD) |
@@ -23,7 +24,7 @@ programa.
 nepantla-codecs = { git = "https://github.com/AndrewSkarlet/Nepantla-Codecs" }
 ```
 
-Un archivo (con `ac3::Reader`, `amr::Reader`, `musepack::Reader` o `speex::Reader`):
+Un archivo (con `ac3::Reader`, `adpcm::Reader`, `amr::Reader`, `musepack::Reader` o `speex::Reader`):
 
 ```rust
 let mut lector = nepantla_codecs::ac3::Reader::open(std::fs::File::open("cancion.ac3")?)?;
