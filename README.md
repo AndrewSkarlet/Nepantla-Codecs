@@ -12,8 +12,9 @@ programa.
 | E-AC-3 (Dolby Digital Plus) | De mono a 7.1 y más, con acople, extensión espectral y transformada híbrida | ETSI TS 102 366, anexo E |
 | DTS | El núcleo, de mono a 5.1. **A casi todos los archivos reales les falta una tabla**: ver abajo | ETSI TS 102 114 |
 | DTS-HD Master Audio | Sin pérdida, idéntico al original hasta 96 kHz, si no lleva núcleo DTS. Con núcleo, casi | ETSI TS 102 114, apartados 7 y 8 |
+| Musepack | Las versiones 7 y 8, con saltos y con la duración exacta | Pasado a Rust desde libmpcdec (BSD) |
 
-En camino: Musepack, Speex y AMR.
+En camino: Speex y AMR.
 
 ## Usarla
 
@@ -36,6 +37,16 @@ for unidad in AccessUnits::new(&datos) {
 ```
 
 Dentro de un contenedor (Matroska, MP4), cada paquete va tal cual a `decode`. Al saltar a otro sitio, `reset`.
+
+Musepack tiene su propio contenedor, así que se abre el archivo entero:
+
+```rust
+let mut decodificador = nepantla_codecs::musepack::Decoder::open(std::fs::File::open("cancion.mpc")?)?;
+decodificador.seek(44_100)?;
+while let Some(audio) = decodificador.next_frame()? {
+    // ...
+}
+```
 
 Para escuchar un archivo convertido a WAV:
 
@@ -75,7 +86,9 @@ cargo run --release --example decode -- cancion.ac3 cancion.wav
 
 ## Cómo está hecha
 
-- Escrita desde las normas públicas; los comentarios dicen de qué apartado sale cada cosa. No lleva código GPL ni LGPL.
+- AC-3 y DTS están escritos desde las normas públicas; los comentarios dicen de qué apartado sale cada cosa. Lo pasado a Rust
+  desde otras bibliotecas viene solo de las que tienen licencias permisivas. No lleva código GPL ni LGPL.
+- Musepack da las mismas muestras que libmpcdec: en 14 archivos, la diferencia mayor es de 6·10⁻⁷, el redondeo de los `f32`.
 - Comparada con ffmpeg, usado solo como programa aparte, y con una decodificación de Nero. Sin el ruido aleatorio que pide
   la norma, AC-3 coincide con ffmpeg entre 90 y 140 dB por debajo del audio. `tools/compare.py` hace esa comparación con
   tus archivos.
@@ -91,7 +104,8 @@ cargo test
 ## Licencia
 
 [MPL-2.0](LICENSE): puedes usarla en programas de cualquier licencia, también cerrados; los cambios a estos archivos se
-publican con la misma licencia. La licencia es del código: no dice nada de las patentes que pueda haber en tu país.
+publican con la misma licencia. Lo pasado desde otras bibliotecas conserva la suya, y sus avisos van con los programas que lo
+usan: están en [LICENSES](LICENSES/README.md). Con `default-features = false` eliges solo los formatos que quieras. La licencia es del código: no dice nada de las patentes que pueda haber en tu país.
 
 Dolby, Dolby Digital y Dolby Digital Plus son marcas de Dolby Laboratories. DTS y DTS-HD Master Audio son marcas de DTS, Inc.
 Ninguna de las dos tiene relación con este proyecto.

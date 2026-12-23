@@ -18,6 +18,8 @@ pub enum Error {
     Unsupported(&'static str),
     /// The check sum of the frame does not match its data
     Checksum,
+    /// The file could not be read
+    Io(std::io::ErrorKind),
 }
 
 /// `Result` with the [`Error`] of this library
@@ -30,8 +32,15 @@ impl fmt::Display for Error {
             Error::Invalid(what) => write!(f, "invalid data: {what}"),
             Error::Unsupported(what) => write!(f, "not supported: {what}"),
             Error::Checksum => f.write_str("the check sum does not match"),
+            Error::Io(kind) => write!(f, "the file could not be read: {kind}"),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Error::Io(error.kind())
+    }
+}

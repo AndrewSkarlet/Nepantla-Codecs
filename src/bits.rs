@@ -114,6 +114,10 @@ impl BitWriter {
     pub fn align(&mut self) {
         self.free = 0;
     }
+
+    pub fn bits(&self) -> usize {
+        self.data.len() * 8 - self.free as usize
+    }
 }
 
 #[cfg(test)]

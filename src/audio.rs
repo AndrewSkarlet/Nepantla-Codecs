@@ -101,6 +101,7 @@ impl Channels {
     }
 
     /// Where in each frame the samples of a position are. `None` if it is not here
+    #[allow(dead_code)] // Not every format needs it
     pub(crate) fn index_of(self, position: Channels) -> Option<usize> {
         self.contains(position).then(|| (self.0 & (position.0 - 1)).count_ones() as usize)
     }
@@ -127,7 +128,7 @@ impl fmt::Debug for Channels {
 }
 
 /// Decoded audio: interleaved samples, and what they are
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioBuffer {
     pub(crate) sample_rate: u32,
     pub(crate) channels: Channels,

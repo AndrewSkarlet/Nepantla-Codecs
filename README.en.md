@@ -11,8 +11,9 @@ Audio decoders in pure Rust: no dependencies, no C and no `unsafe`. They were bo
 | E-AC-3 (Dolby Digital Plus) | From mono to 7.1 and more, with coupling, spectral extension and the hybrid transform | ETSI TS 102 366, annex E |
 | DTS | The core, from mono to 5.1. **Almost every real file needs a table that is not here**: see below | ETSI TS 102 114 |
 | DTS-HD Master Audio | Lossless, the same as the original up to 96 kHz, if it has no DTS core. With one, almost | ETSI TS 102 114, clauses 7 and 8 |
+| Musepack | Stream versions 7 and 8, with exact seeks and length | Ported to Rust from libmpcdec (BSD) |
 
-On the way: Musepack, Speex and AMR.
+On the way: Speex and AMR.
 
 ## Using it
 
@@ -35,6 +36,16 @@ for unit in AccessUnits::new(&data) {
 ```
 
 Inside a container (Matroska, MP4), each packet goes to `decode` as it is. After a jump to another place, `reset`.
+
+Musepack has its own container, so the whole file is opened:
+
+```rust
+let mut decoder = nepantla_codecs::musepack::Decoder::open(std::fs::File::open("song.mpc")?)?;
+decoder.seek(44_100)?;
+while let Some(audio) = decoder.next_frame()? {
+    // ...
+}
+```
 
 To listen to a file as a WAV:
 
@@ -75,7 +86,9 @@ cargo run --release --example decode -- song.ac3 song.wav
 
 ## How it is made
 
-- Written from the public standards; the comments say which clause each thing comes from. There is no GPL or LGPL code.
+- AC-3 and DTS are written from the public standards; the comments say which clause each thing comes from. What is ported from
+  other libraries only comes from the ones with permissive licences. There is no GPL or LGPL code.
+- Musepack gives the same samples as libmpcdec: in 14 files, the largest difference is 6·10⁻⁷, the rounding of `f32`.
 - Compared with ffmpeg, only as a separate program, and with a file decoded by Nero. Without the random noise that the
   standard asks for, AC-3 matches ffmpeg from 90 to 140 dB below the audio. `tools/compare.py` does it with your files.
 - The core of DTS matches ffmpeg from 100 to 126 dB below the audio in the test files. With the tables of D.10, put there only to
@@ -90,7 +103,8 @@ cargo test
 ## Licence
 
 [MPL-2.0](LICENSE): you can use it in programs of any licence, closed ones too; changes to these files are published
-under the same licence. The licence is about the code: it says nothing about the patents there may be in your country.
+under the same licence. What is ported from other libraries keeps theirs, and its notices go with the programs that use it: they
+are in [LICENSES](LICENSES/README.md). With `default-features = false` you choose only the formats you want. The licence is about the code: it says nothing about the patents there may be in your country.
 
 Dolby, Dolby Digital and Dolby Digital Plus are trademarks of Dolby Laboratories. DTS and DTS-HD Master Audio are trademarks of
 DTS, Inc. Neither of them has anything to do with this project.

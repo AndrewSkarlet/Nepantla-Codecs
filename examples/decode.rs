@@ -7,7 +7,7 @@
 //! Most DTS files also need the two tables that the standard leaves out (see `dts::Codebooks`): they go in a file that
 //! is the third argument.
 
-use nepantla_codecs::{ac3, dts, AudioBuffer, Channels, Result};
+use nepantla_codecs::{ac3, dts, musepack, AudioBuffer, Channels, Result};
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
@@ -24,6 +24,11 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         }
         for frame in dts::Frames::new(&packing.unpack(&data)) {
             song.add(decoder.decode(frame));
+        }
+    } else if data.starts_with(b"MP+") || data.starts_with(b"MPCK") || data.starts_with(b"ID3") {
+        let mut decoder = musepack::Decoder::open(std::io::Cursor::new(&data))?;
+        while let Some(frame) = decoder.next_frame().transpose() {
+            song.add(frame);
         }
     } else {
         let mut decoder = ac3::Decoder::new();
