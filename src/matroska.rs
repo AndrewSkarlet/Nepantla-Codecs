@@ -116,6 +116,10 @@ pub struct Reader<R> {
     duration: Option<f64>,
     tracks: Vec<Track>,
     cues: Vec<Cue>,
+    /// Where the elements that are neither packets nor how to find them are, in order
+    others: Vec<(u64, u64)>,
+    /// How large what goes before the segment is
+    head: u64,
     /// Where the segment starts, which is from where the places of the index are counted, and where it ends
     start: u64,
     end: u64,
@@ -346,7 +350,8 @@ impl<R: Read + Seek> Reader<R> {
         if !kind.is_some_and(|kind| kind == "matroska" || kind == "webm") {
             return Err(not);
         }
-        let segment = element(&mut source, end)?.filter(|e| e.id == id::SEGMENT).ok_or(Error::Truncated)?;
+        let head = end;
+        let segment = element(&mut source, head)?.filter(|e| e.id == id::SEGMENT).ok_or(Error::Truncated)?;
         // It can say that it is longer than what there is, if the file is cut short
         let end = segment.end.unwrap_or(length).min(length);
         let mut reader = Self {
@@ -355,6 +360,8 @@ impl<R: Read + Seek> Reader<R> {
             duration: None,
             tracks: Vec::new(),
             cues: Vec::new(),
+            others: Vec::new(),
+            head,
             start: segment.start,
             end,
             first_cluster: end,
@@ -388,21 +395,29 @@ impl<R: Read + Seek> Reader<R> {
                     }
                 }
             }
-            self.read_element(e, end)?;
+            self.read_element(at, e, end)?;
             at = end;
         }
         for (id, place) in others.into_iter().filter(|(_, place)| *place >= at) {
             // What is not there, because the file is cut or because it is wrong, is as if it said nothing
             if let Some(e @ Element { end: Some(end), .. }) = self.element(place)?.filter(|e| e.id as u64 == id) {
-                self.read_element(e, end)?;
+                self.read_element(place, e, end)?;
             }
         }
         (self.at, self.cluster) = (self.first_cluster, None);
         Ok(())
     }
 
-    fn read_element(&mut self, e: Element, end: u64) -> Result<()> {
-        if ![id::INFO, id::TRACKS, id::CUES].contains(&e.id) || end > self.end {
+    fn read_element(&mut self, at: u64, e: Element, end: u64) -> Result<()> {
+        if end > self.end {
+            return Ok(());
+        }
+        if [id::INFO, id::TRACKS, id::ATTACHMENTS, id::CHAPTERS, id::TAGS].contains(&e.id)
+            && !self.others.contains(&(at, end))
+        {
+            self.others.push((at, end));
+        }
+        if ![id::INFO, id::TRACKS, id::CUES].contains(&e.id) {
             return Ok(());
         }
         let data = content(&mut self.source, e.start, end)?;
@@ -446,6 +461,26 @@ impl<R: Read + Seek> Reader<R> {
     /// How long the file says it is, in those units
     pub fn duration(&self) -> Option<f64> {
         self.duration
+    }
+
+    /// The same file without its packets, which is small: it only has what goes next to them, like the tags, the chapters and
+    /// the images. It is for getting them with another library, since this one does not read them. It is a whole file even if
+    /// this one is cut short, with what is left of it
+    pub fn without_packets(&mut self) -> Result<Vec<u8>> {
+        let mut file = content(&mut self.source, 0, self.head)?;
+        // Without saying how large it is
+        file.extend(id::SEGMENT.to_be_bytes());
+        file.extend([1, 255, 255, 255, 255, 255, 255, 255]);
+        for (start, end) in self.others.clone() {
+            // The images can be anything, even very large
+            if end - start <= LARGEST {
+                file.extend(content(&mut self.source, start, end)?);
+            }
+        }
+        // An empty cluster at the time 0: some look for the first one
+        file.extend(id::CLUSTER.to_be_bytes());
+        file.extend([0x83, id::TIMESTAMP as u8, 0x81, 0]);
+        Ok(file)
     }
 
     /// Whether the file is cut short. If it was written live it does not say how large it is, so this is only known for sure

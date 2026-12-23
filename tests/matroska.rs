@@ -201,6 +201,25 @@ fn it_undoes_the_lacing() {
     }
 }
 
+/// What goes next to the packets, also from a file that is cut short and from one that has it at the end
+#[test]
+fn it_gives_the_file_without_its_packets() {
+    let has = |all: &[u8], what: &[u8]| all.windows(what.len()).filter(|w| *w == what).count();
+    for name in ["index.mka", "pipe.mka", "aac_mkvmerge.mka", "opus_mkvmerge.webm"] {
+        let data = file(name);
+        let small = open(&data).without_packets().unwrap();
+        assert!(small.len() < 6_000 && has(&small, &[0x12, 0x54, 0xc3, 0x67]) == 1, "{name}: {}", small.len());
+        let (whole, mut again) = (open(&data), open(&small));
+        assert_eq!((whole.tracks(), whole.duration()), (again.tracks(), again.duration()), "{name}");
+        assert_eq!(rest(&mut again), (vec![], 0), "{name}");
+        assert_eq!(again.without_packets().unwrap(), small, "{name}");
+        // These two have their tags before the packets
+        if !name.contains("mkvmerge") {
+            assert_eq!(open(&data[..data.len() / 2]).without_packets().unwrap(), small, "{name}");
+        }
+    }
+}
+
 /// Old versions of mkvmerge took out what all the frames of a track have in common
 #[test]
 fn it_puts_back_what_was_stripped() {
@@ -243,7 +262,7 @@ fn what_is_not_right_is_an_error_and_never_a_panic() {
             for _ in 0..2 {
                 let (packets, errors) = rest(&mut reader);
                 assert!(packets.len() < 20_000 && errors < 20_000);
-                let _ = reader.seek(1, next() as i64 % 60_000 - 100);
+                let _ = (reader.seek(1, next() as i64 % 60_000 - 100), reader.without_packets());
             }
         }
     }
