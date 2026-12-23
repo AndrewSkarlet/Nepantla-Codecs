@@ -398,8 +398,10 @@ mod tests {
         let more = [&data[..], &[7; 3000]].concat();
         assert_eq!(last_page(Cursor::new(&more)), Ok(Some(whole)));
         let cut = last_page(Cursor::new(&data[..data.len() - 1])).unwrap().unwrap();
-        assert!(cut.end < whole.end && !cut.ends_the_stream);
+        assert!(cut.end < whole.end && cut.ends_the_stream, "the last one of the other stream");
         assert_eq!(last_page(Cursor::new(&data[..cut.end as usize])), Ok(Some(cut)));
+        let shorter = last_page(Cursor::new(&data[..cut.end as usize - 1])).unwrap().unwrap();
+        assert!(shorter.end < cut.end && !shorter.ends_the_stream);
         assert_eq!(last_page(Cursor::new(b"OggS")), Ok(None));
         assert_eq!(last_page(Cursor::new([0; 100])), Ok(None));
     }
