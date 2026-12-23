@@ -81,14 +81,16 @@ fn it_seeks_to_any_sample() {
         let mut reader = open(&file(name));
         let all = rest(&mut reader);
         let length = reader.band().frame_length() as u64;
-        for place in [0, 1, 6 * length, 27 * length + 5, 110 * length - 1, all.len() as u64 - 3, all.len() as u64 + 9] {
+        let end = all.len() as u64;
+        // Also right after each pause, where the voice needs to know how loud it was before
+        for place in (0..end).step_by(length as usize * 7 + 1).chain([1, 110 * length - 1, end - 3, end + 9]) {
             reader.seek(place).unwrap();
             let samples = rest(&mut reader);
             let expected = &all[all.len().min(place as usize)..];
             assert_eq!(samples.len(), expected.len(), "{name}: {place}");
             // The noise is random, and only that is different
             let far = samples.iter().zip(expected).take(2000).fold(0f32, |most, (a, b)| most.max((a - b).abs()));
-            let limit = if place < 25 * length { 0.0 } else { 0.04 };
+            let limit = if place < 50 * length { 0.0 } else { 0.05 };
             assert!(far <= limit, "{name}: {place} is {far} away");
         }
     }

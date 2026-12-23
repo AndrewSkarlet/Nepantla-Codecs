@@ -156,8 +156,12 @@ impl Decoder {
 /// How many frames there are between two of the index: a second
 const STEP: u64 = 50;
 
-/// After a jump, it decodes this many frames before the place, for the filters to have what they need
-const RUN_UP: u64 = 25;
+/// After a jump, it decodes this many frames of voice before the place, for the decoder to have what it needs. After a
+/// pause, the voice starts from how loud it was before it
+const RUN_UP: u64 = 50;
+
+/// A pause longer than this, in frames, is not worth it
+const LONGEST_PAUSE: u64 = 1500;
 
 /// Reads a file, `.amr` or `.awb`
 pub struct Reader<R> {
@@ -247,14 +251,27 @@ impl<R: Read + Seek> Reader<R> {
     pub fn seek(&mut self, frame: u64) -> Result<()> {
         self.decoder.reset();
         self.from = frame.min(self.frames());
-        let target = (self.from / self.band().frame_length() as u64).saturating_sub(RUN_UP);
-        let Some(at) = self.index.get((target / STEP) as usize) else { return Ok(()) };
-        (self.next, self.at) = (target / STEP * STEP, *at);
-        while self.next < target {
-            let first = self.source.bytes(self.at, 1)?.first().copied().ok_or(Error::Truncated)?;
-            self.at += self.band().frame_size(first)? as u64;
-            self.next += 1;
+        let target = self.from / self.band().frame_length() as u64;
+        let most = target.saturating_sub(RUN_UP + LONGEST_PAUSE) / STEP;
+        for step in (most..=target / STEP).rev() {
+            let Some(at) = self.index.get(step as usize) else { continue };
+            (self.next, self.at) = (step * STEP, *at);
+            if self.voice_until(target)? >= RUN_UP {
+                break;
+            }
         }
         Ok(())
+    }
+
+    /// How many frames of voice there are between the next one and another
+    fn voice_until(&mut self, target: u64) -> Result<u64> {
+        let (mut at, mut voice) = (self.at, 0);
+        let kinds = if self.band() == Band::Narrow { 8 } else { 9 };
+        for _ in self.next..target {
+            let first = self.source.bytes(at, 1)?.first().copied().ok_or(Error::Truncated)?;
+            voice += ((first >> 3 & 15) < kinds) as u64;
+            at += self.band().frame_size(first)? as u64;
+        }
+        Ok(voice)
     }
 }
