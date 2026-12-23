@@ -95,7 +95,9 @@ fn it_seeks_to_the_exact_packet() {
 fn a_file_that_is_cut_or_damaged_has_what_is_left_of_it() {
     for name in ["index.mka", "pipe.mka", "opus_mkvmerge.webm"] {
         let data = file(name);
-        let all = rest(&mut open(&data)).0;
+        let mut reader = open(&data);
+        let all = rest(&mut reader).0;
+        assert!(!reader.is_cut(), "{name}");
         // (the first block of mkvmerge ends after the 30%)
         for percent in [30, 60, 95].into_iter().filter(|p| *p > 30 || !name.contains("mkvmerge")) {
             let cut = &data[..data.len() * percent / 100];
@@ -105,6 +107,7 @@ fn a_file_that_is_cut_or_damaged_has_what_is_left_of_it() {
                 errors == 0 && all.starts_with(&left) && left.len() * 100 / all.len() >= percent - 25,
                 "{name}: {percent}"
             );
+            assert!(reader.is_cut(), "{name}: {percent}");
             let middle = &left[left.len() / 2];
             assert_eq!(reader.seek(1, middle.time), Ok(Some(middle.time)));
         }

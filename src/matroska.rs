@@ -123,6 +123,8 @@ pub struct Reader<R> {
     /// The next element
     at: u64,
     cluster: Option<Cluster>,
+    /// The file ends before what it says that it has
+    cut: bool,
     /// The frames that were in the same block
     waiting: VecDeque<Packet>,
 }
@@ -358,6 +360,7 @@ impl<R: Read + Seek> Reader<R> {
             first_cluster: end,
             at: segment.start,
             cluster: None,
+            cut: segment.end.is_some_and(|end| end > length),
             waiting: VecDeque::new(),
         };
         reader.read_top()?;
@@ -445,6 +448,12 @@ impl<R: Read + Seek> Reader<R> {
         self.duration
     }
 
+    /// Whether the file is cut short. If it was written live it does not say how large it is, so this is only known for sure
+    /// after its last packet
+    pub fn is_cut(&self) -> bool {
+        self.cut
+    }
+
     /// The next packet of any of the tracks, or `None` at the end. After an error, the next call goes on with what follows:
     /// if it can not be known where that is, with the next cluster
     pub fn next_packet(&mut self) -> Result<Option<Packet>> {
@@ -486,7 +495,11 @@ impl<R: Read + Seek> Reader<R> {
             self.cluster = None;
         }
         let e = match self.element(self.at) {
-            Ok(None) => return Ok(false),
+            Ok(None) => {
+                // With only a part of a header
+                self.cut |= self.at < self.end;
+                return Ok(false);
+            }
             Ok(Some(e)) if self.belongs_here(e) => e,
             Ok(_) | Err(Error::Invalid(_)) => {
                 (self.at, self.cluster) = (self.find_cluster(self.at + 1)?, None);
@@ -506,6 +519,7 @@ impl<R: Read + Seek> Reader<R> {
         self.at = end;
         if end > self.end {
             // The rest of it is not there
+            self.cut = true;
             return Ok(false);
         }
         let Some(cluster) = &mut self.cluster else { return Ok(true) };
