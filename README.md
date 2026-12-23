@@ -21,7 +21,11 @@ Y lo que hace falta de algunos contenedores y formatos que ya decodifican otros:
 
 | Módulo | Para qué |
 |---|---|
+| `aac` | Saber si un AAC es en realidad HE-AAC, que muchos archivos no lo dicen |
+| `mp4` | Lo que el codificador agregó al principio y al final de un M4A (su lista de edición), para que no haya cortes entre canciones |
 | `mpeg` | Las tramas de un MP1, MP2 o MP3 y lo que dura de verdad, aunque no lo diga (VBR sin `Xing`) |
+| `ogg` | Dónde termina la última página entera de un Ogg cortado |
+| `pcm` | Dónde están las muestras de un AIFF o un CAF, también si está cortado |
 
 ## Usarla
 

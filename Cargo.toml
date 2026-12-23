@@ -12,7 +12,9 @@ categories = ["multimedia::audio", "multimedia::encoding"]
 exclude = ["/tools", "/.github"]
 
 [features]
-default = ["ac3", "adpcm", "amr", "dts", "mpeg", "musepack", "speex"]
+default = ["aac", "ac3", "adpcm", "amr", "dts", "mp4", "mpeg", "musepack", "ogg", "pcm", "speex"]
+# Whether AAC is in fact HE-AAC, without decoding it
+aac = []
 # AC-3 (Dolby Digital) and E-AC-3 (Dolby Digital Plus)
 ac3 = []
 # ADPCM of the IMA and of Microsoft, in WAV files
@@ -21,12 +23,18 @@ adpcm = []
 amr = []
 # DTS (Coherent Acoustics) and DTS-HD Master Audio
 dts = []
+# What the encoder added to the tracks of an MP4
+mp4 = []
 # The frames of MP1, MP2 and MP3, without decoding them
 mpeg = []
 # Musepack, stream versions 7 and 8. Under the 3-clause BSD licence of the library it comes from
 musepack = []
+# The pages of an Ogg
+ogg = []
+# Where the samples of an AIFF or a CAF are, also if it is cut short
+pcm = []
 # Speex. Under the 3-clause BSD licence of the library it comes from
-speex = []
+speex = ["ogg"]
 
 [[example]]
 name = "decode"
@@ -49,12 +57,20 @@ name = "dts"
 required-features = ["dts"]
 
 [[test]]
+name = "mp4"
+required-features = ["mp4"]
+
+[[test]]
 name = "mpeg"
 required-features = ["mpeg"]
 
 [[test]]
 name = "musepack"
 required-features = ["musepack"]
+
+[[test]]
+name = "pcm"
+required-features = ["pcm"]
 
 [[test]]
 name = "speex"

@@ -29,18 +29,11 @@ mod bits;
 mod error;
 #[cfg(feature = "ac3")]
 mod mdct;
-#[cfg(feature = "speex")]
-mod ogg;
-#[cfg(any(
-    feature = "ac3",
-    feature = "adpcm",
-    feature = "amr",
-    feature = "mpeg",
-    feature = "musepack",
-    feature = "speex"
-))]
+#[allow(dead_code)] // Not every module needs it
 mod source;
 
+#[cfg(feature = "aac")]
+pub mod aac;
 #[cfg(feature = "ac3")]
 pub mod ac3;
 #[cfg(feature = "adpcm")]
@@ -49,10 +42,17 @@ pub mod adpcm;
 pub mod amr;
 #[cfg(feature = "dts")]
 pub mod dts;
+#[cfg(feature = "mp4")]
+pub mod mp4;
 #[cfg(feature = "mpeg")]
 pub mod mpeg;
 #[cfg(feature = "musepack")]
 pub mod musepack;
+#[cfg(feature = "ogg")]
+#[allow(dead_code)] // Speex uses the rest
+pub mod ogg;
+#[cfg(feature = "pcm")]
+pub mod pcm;
 #[cfg(feature = "speex")]
 pub mod speex;
 

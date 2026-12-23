@@ -2,7 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The Ogg container (RFC 3533), page by page
+//! The Ogg container (RFC 3533), page by page: where the pages that are whole end, which is what is needed to use a file
+//! that is cut short, as a download that did not finish.
 
 use std::io::{Read, Seek};
 
@@ -185,6 +186,35 @@ impl<R: Read + Seek> Ogg<R> {
     }
 }
 
+/// The last page of a file that is whole
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LastPage {
+    /// Where it ends. What comes after it is a part of a page, or something that is not Ogg
+    pub end: u64,
+    /// It says that it is the last one of its stream. If not, the file is cut short
+    pub ends_the_stream: bool,
+}
+
+/// Finds the last whole page of a file. `None` if it is not an Ogg
+pub fn last_page<R: Read + Seek>(reader: R) -> Result<Option<LastPage>> {
+    let mut source = Source::new(reader);
+    if source.bytes(0, 4)? != b"OggS" {
+        return Ok(None);
+    }
+    let length = source.length()?;
+    for back in [2 * LONGEST as u64, 16 * LONGEST as u64, length] {
+        let (mut last, mut position) = (None, length.saturating_sub(back));
+        while let Some(page) = find(&mut source, position, u64::MAX)? {
+            position = page.end;
+            last = Some(LastPage { end: page.end, ends_the_stream: page.flags & LAST != 0 });
+        }
+        if last.is_some() || back >= length {
+            return Ok(last);
+        }
+    }
+    Ok(None)
+}
+
 /// The first whole page that starts between `position` and `within` bytes later
 fn find<R: Read + Seek>(source: &mut Source<R>, mut position: u64, within: u64) -> Result<Option<RawPage>> {
     let limit = position.saturating_add(within);
@@ -357,5 +387,20 @@ mod tests {
         ogg.next_page().unwrap();
         ogg.next_page().unwrap();
         assert_eq!(ogg.next_page().unwrap().unwrap().granule, Some(20));
+    }
+
+    #[test]
+    fn it_finds_the_last_whole_page() {
+        let data = file().0.split_off(b"rubbish".len());
+        let whole = last_page(Cursor::new(&data)).unwrap().unwrap();
+        assert_eq!(whole, LastPage { end: data.len() as u64, ends_the_stream: true });
+        // With something after it, and without a part of it
+        let more = [&data[..], &[7; 3000]].concat();
+        assert_eq!(last_page(Cursor::new(&more)), Ok(Some(whole)));
+        let cut = last_page(Cursor::new(&data[..data.len() - 1])).unwrap().unwrap();
+        assert!(cut.end < whole.end && !cut.ends_the_stream);
+        assert_eq!(last_page(Cursor::new(&data[..cut.end as usize])), Ok(Some(cut)));
+        assert_eq!(last_page(Cursor::new(b"OggS")), Ok(None));
+        assert_eq!(last_page(Cursor::new([0; 100])), Ok(None));
     }
 }
