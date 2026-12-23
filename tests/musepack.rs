@@ -15,10 +15,12 @@ fn file(name: &str) -> Vec<u8> {
 
 /// All the samples from where it is
 fn rest(reader: &mut Reader<Cursor<Vec<u8>>>) -> Vec<f32> {
-    let mut all = Vec::new();
+    let (mut all, mut at) = (Vec::new(), reader.position());
     while let Some(audio) = reader.next_frame().unwrap() {
+        at += audio.frames() as u64;
         assert!(audio.frames() > 0 && audio.frames() <= 1152);
         all.extend_from_slice(audio.samples());
+        assert_eq!(reader.position(), at);
     }
     all
 }

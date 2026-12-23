@@ -216,6 +216,11 @@ impl<R: Read + Seek> Reader<R> {
         self.count * self.band().frame_length() as u64
     }
 
+    /// Which sample is the first one of what comes next
+    pub fn position(&self) -> u64 {
+        (self.next * self.band().frame_length() as u64).max(self.from)
+    }
+
     /// The next samples, or `None` at the end
     pub fn next_frame(&mut self) -> Result<Option<&AudioBuffer>> {
         let length = self.band().frame_length() as u64;

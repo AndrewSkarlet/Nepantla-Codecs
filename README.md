@@ -23,29 +23,26 @@ programa.
 nepantla-codecs = { git = "https://github.com/AndrewSkarlet/Nepantla-Codecs" }
 ```
 
-Un archivo suelto (`.ac3`, `.eac3`; con `.dts` es igual, con `dts::Frames` y `dts::Decoder`):
+Un archivo (con `ac3::Reader`, `amr::Reader`, `musepack::Reader` o `speex::Reader`):
 
 ```rust
-use nepantla_codecs::ac3::{AccessUnits, Decoder};
-
-let datos = std::fs::read("cancion.ac3")?;
-let mut decodificador = Decoder::new();
-for unidad in AccessUnits::new(&datos) {
-    let audio = decodificador.decode(unidad)?;
+let mut lector = nepantla_codecs::ac3::Reader::open(std::fs::File::open("cancion.ac3")?)?;
+lector.seek(48_000)?;
+while let Some(audio) = lector.next_frame()? {
     // audio.samples(): f32 entrelazadas, en el orden de audio.channels()
 }
 ```
 
-Dentro de un contenedor (Matroska, MP4), cada paquete va tal cual a `decode`. Al saltar a otro sitio, `reset`.
-
-Musepack y AMR tienen su propio contenedor, y Speex va en un Ogg, así que se abre el archivo entero (con
-`musepack::Reader`, `amr::Reader` o `speex::Reader`):
+Dentro de un contenedor (Matroska, MP4), cada paquete va tal cual a `Decoder::decode`. Al saltar a otro sitio, `reset`. Un `.dts`
+suelto se abre así también, buscando sus tramas con `dts::Frames`:
 
 ```rust
-let mut lector = nepantla_codecs::musepack::Reader::open(std::fs::File::open("cancion.mpc")?)?;
-lector.seek(44_100)?;
-while let Some(audio) = lector.next_frame()? {
-    // ...
+use nepantla_codecs::dts::{Decoder, Frames};
+
+let datos = std::fs::read("cancion.dts")?;
+let mut decodificador = Decoder::new();
+for trama in Frames::new(&datos) {
+    let audio = decodificador.decode(trama)?;
 }
 ```
 

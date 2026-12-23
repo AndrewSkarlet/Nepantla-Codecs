@@ -148,6 +148,12 @@ impl<R: Read + Seek> Reader<R> {
         &self.info
     }
 
+    /// Which sample is the first one of what comes next. After an error it says how much was lost
+    pub fn position(&self) -> u64 {
+        let next = (self.next * FRAME).saturating_sub(DELAY).max(self.from);
+        next.saturating_sub(self.silence).min(self.info.frames)
+    }
+
     /// The next samples, or `None` at the end. They are never clipped, and there are not always the same number.
     ///
     /// After an error, the next call goes on with what follows

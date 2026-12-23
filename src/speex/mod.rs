@@ -283,6 +283,12 @@ impl<R: Read + Seek> Reader<R> {
         self.frames
     }
 
+    /// Which sample is the first one of what comes next. After an error it says how much was lost
+    pub fn position(&self) -> u64 {
+        let next = (self.next.max(0) as u64).max(self.from);
+        next.min(self.frames.unwrap_or(u64::MAX))
+    }
+
     /// The next samples, or `None` at the end. After an error, the next call goes on with what follows
     pub fn next_frame(&mut self) -> Result<Option<&AudioBuffer>> {
         loop {

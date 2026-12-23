@@ -8,19 +8,21 @@
 //! with everything of the standard except the processing of the noise before transients, which is an improvement that
 //! the encoder can suggest.
 //!
-//! A packet of Matroska or MP4 is an access unit, and goes to [`Decoder::decode`] as it is. For a raw file,
-//! [`AccessUnits`] finds them.
+//! A packet of Matroska or MP4 is an access unit, and goes to [`Decoder::decode`] as it is. A [`Reader`] is for raw files
+//! (`.ac3`, `.eac3`), and [`AccessUnits`] finds them in data that is already in memory.
 
 mod allocation;
 mod frame;
 mod header;
 mod mantissas;
+mod reader;
 mod tables;
 mod transform;
 
 use crate::{AudioBuffer, Channels, Error, Result};
 use frame::FrameDecoder;
 pub use header::{Format, FrameHeader, StreamType};
+pub use reader::Reader;
 
 /// How to decode
 #[derive(Clone, Copy, Debug, PartialEq)]

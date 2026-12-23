@@ -30,7 +30,7 @@ mod error;
 mod mdct;
 #[cfg(feature = "speex")]
 mod ogg;
-#[cfg(any(feature = "amr", feature = "musepack", feature = "speex"))]
+#[cfg(any(feature = "ac3", feature = "amr", feature = "musepack", feature = "speex"))]
 mod source;
 
 #[cfg(feature = "ac3")]

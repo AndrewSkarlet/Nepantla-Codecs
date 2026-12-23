@@ -4,8 +4,9 @@
 
 //! AC-3 and E-AC-3 with the files of `tests/ac3`, which are tones and noise made for this (see its README)
 
-use nepantla_codecs::ac3::{AccessUnits, Decoder, Format, FrameHeader, Options, StreamType};
+use nepantla_codecs::ac3::{AccessUnits, Decoder, Format, FrameHeader, Options, Reader, StreamType};
 use nepantla_codecs::{Channels, Error};
+use std::io::Cursor;
 
 fn file(name: &str) -> Vec<u8> {
     std::fs::read(format!("{}/tests/ac3/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
@@ -175,4 +176,69 @@ fn it_survives_any_data() {
         }
     }
     assert!(good > 500 && bad > 500, "{good} and {bad}");
+}
+
+fn rest(reader: &mut Reader<Cursor<Vec<u8>>>) -> Vec<f32> {
+    let (mut all, mut at) = (Vec::new(), reader.position());
+    while let Some(audio) = reader.next_frame().unwrap() {
+        at += audio.frames() as u64;
+        all.extend_from_slice(audio.samples());
+        assert_eq!(reader.position(), at);
+    }
+    all
+}
+
+/// Also at 44.1 kHz, where the frames have two sizes
+#[test]
+fn a_reader_knows_the_length_and_seeks_to_any_sample() {
+    for name in ["51_448.ac3", "51_384.eac3", "stereo_44100.ac3", "mono_96.ac3"] {
+        let data = file(name);
+        let (expected, channels) = decode(&data);
+        let mut reader = Reader::open(Cursor::new(data)).unwrap();
+        let (count, frames) = (channels.count(), reader.frames());
+        assert_eq!((reader.channels(), frames as usize), (channels, expected.len() / count), "{name}");
+        assert_eq!(rest(&mut reader), expected, "{name}");
+        for place in [0, 1, 1535, 1536, 3000, frames - 1537, frames - 1, frames, frames + 5] {
+            reader.seek(place).unwrap();
+            assert_eq!(reader.position(), place.min(frames));
+            let samples = rest(&mut reader);
+            assert_eq!(samples, expected[expected.len().min(place as usize * count)..], "{name}: {place}");
+        }
+    }
+}
+
+/// What is missing keeps its place, so that the rest does not come early
+#[test]
+fn a_reader_goes_on_after_damaged_frames() {
+    // The second one has frames of two sizes
+    let (good, other) = (file("stereo_192.ac3"), file("stereo_44100.ac3"));
+    let (expected, _) = decode(&good);
+    for good in [&good, &other] {
+        let mut data = good.repeat(3);
+        let places: Vec<usize> =
+            AccessUnits::new(&data).map(|u| u.as_ptr() as usize - data.as_ptr() as usize).collect();
+        let frames = places.len();
+        data[places[2] + 100] ^= 1; // the sum is wrong
+        data[places[4]..places[6]].fill(0); // two that are not even there
+        data.truncate(data.len() - 1);
+        let mut reader = Reader::open(Cursor::new(data)).unwrap();
+        assert_eq!(reader.frames(), (frames as u64 - 1) * 1536);
+        let (mut lost, mut samples) = (Vec::new(), 0);
+        loop {
+            let before = reader.position();
+            match reader.next_frame() {
+                Ok(Some(audio)) => samples += audio.frames(),
+                Ok(None) => break,
+                Err(error) => lost.push((before / 1536, (reader.position() - before) / 1536, error)),
+            }
+        }
+        assert_eq!(lost, [(2, 1, Error::Checksum), (4, 2, Error::Invalid("frames that can not be read"))]);
+        assert_eq!(samples, (frames - 4) * 1536);
+    }
+
+    // Something before the first frame, and something after the last one
+    let data = [&[1; 100_000][..], &good[..], &[7; 300][..]].concat();
+    assert_eq!(Reader::open(Cursor::new(data)).err(), Some(Error::Invalid("that is not an AC-3 file")));
+    let data = [&[1; 5_000][..], &good[..], &[7; 300][..]].concat();
+    assert_eq!(rest(&mut Reader::open(Cursor::new(data)).unwrap()), expected);
 }

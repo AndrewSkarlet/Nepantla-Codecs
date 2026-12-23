@@ -22,29 +22,26 @@ Audio decoders in pure Rust: no dependencies, no C and no `unsafe`. They were bo
 nepantla-codecs = { git = "https://github.com/AndrewSkarlet/Nepantla-Codecs" }
 ```
 
-A raw file (`.ac3`, `.eac3`; a `.dts` is the same, with `dts::Frames` and `dts::Decoder`):
+A file (with `ac3::Reader`, `amr::Reader`, `musepack::Reader` or `speex::Reader`):
 
 ```rust
-use nepantla_codecs::ac3::{AccessUnits, Decoder};
-
-let data = std::fs::read("song.ac3")?;
-let mut decoder = Decoder::new();
-for unit in AccessUnits::new(&data) {
-    let audio = decoder.decode(unit)?;
+let mut reader = nepantla_codecs::ac3::Reader::open(std::fs::File::open("song.ac3")?)?;
+reader.seek(48_000)?;
+while let Some(audio) = reader.next_frame()? {
     // audio.samples(): interleaved f32, in the order of audio.channels()
 }
 ```
 
-Inside a container (Matroska, MP4), each packet goes to `decode` as it is. After a jump to another place, `reset`.
-
-Musepack and AMR have their own container, and Speex goes in an Ogg, so the whole file is opened (with
-`musepack::Reader`, `amr::Reader` or `speex::Reader`):
+Inside a container (Matroska, MP4), each packet goes to `Decoder::decode` as it is. After a jump to another place, `reset`. A raw
+`.dts` is opened like that too, and `dts::Frames` finds its frames:
 
 ```rust
-let mut reader = nepantla_codecs::musepack::Reader::open(std::fs::File::open("song.mpc")?)?;
-reader.seek(44_100)?;
-while let Some(audio) = reader.next_frame()? {
-    // ...
+use nepantla_codecs::dts::{Decoder, Frames};
+
+let data = std::fs::read("song.dts")?;
+let mut decoder = Decoder::new();
+for frame in Frames::new(&data) {
+    let audio = decoder.decode(frame)?;
 }
 ```
 

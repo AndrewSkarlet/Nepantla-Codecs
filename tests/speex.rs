@@ -17,9 +17,11 @@ fn open(data: Vec<u8>) -> Reader<Cursor<Vec<u8>>> {
 }
 
 fn rest(reader: &mut Reader<Cursor<Vec<u8>>>) -> Vec<f32> {
-    let mut all = Vec::new();
+    let (mut all, mut at) = (Vec::new(), reader.position());
     while let Some(audio) = reader.next_frame().unwrap() {
+        at += audio.frames() as u64;
         all.extend_from_slice(audio.samples());
+        assert_eq!(reader.position(), at);
     }
     all
 }
