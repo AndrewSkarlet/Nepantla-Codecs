@@ -3,18 +3,20 @@ name = "nepantla-codecs"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
-license = "MPL-2.0 AND BSD-3-Clause"
-description = "Audio decoders in pure Rust: AC-3, E-AC-3, DTS, Musepack and Speex"
+license = "MPL-2.0 AND BSD-3-Clause AND Apache-2.0"
+description = "Audio decoders in pure Rust: AC-3, E-AC-3, DTS, Musepack, Speex and AMR"
 repository = "https://github.com/AndrewSkarlet/Nepantla-Codecs"
 readme = "README.md"
-keywords = ["audio", "decoder", "ac3", "dts", "musepack", "speex"]
+keywords = ["audio", "decoder", "ac3", "dts", "musepack", "amr"]
 categories = ["multimedia::audio", "multimedia::encoding"]
 exclude = ["/tools", "/.github"]
 
 [features]
-default = ["ac3", "dts", "musepack", "speex"]
+default = ["ac3", "amr", "dts", "musepack", "speex"]
 # AC-3 (Dolby Digital) and E-AC-3 (Dolby Digital Plus)
 ac3 = []
+# AMR and AMR-WB. Under the Apache License 2.0 of the library it comes from
+amr = []
 # DTS (Coherent Acoustics) and DTS-HD Master Audio
 dts = []
 # Musepack, stream versions 7 and 8. Under the 3-clause BSD licence of the library it comes from
@@ -24,11 +26,15 @@ speex = []
 
 [[example]]
 name = "decode"
-required-features = ["ac3", "dts", "musepack", "speex"]
+required-features = ["ac3", "amr", "dts", "musepack", "speex"]
 
 [[test]]
 name = "ac3"
 required-features = ["ac3"]
+
+[[test]]
+name = "amr"
+required-features = ["amr"]
 
 [[test]]
 name = "dts"

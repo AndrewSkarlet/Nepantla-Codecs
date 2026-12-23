@@ -12,9 +12,8 @@ Audio decoders in pure Rust: no dependencies, no C and no `unsafe`. They were bo
 | DTS | The core, from mono to 5.1. **Almost every real file needs a table that is not here**: see below | ETSI TS 102 114 |
 | DTS-HD Master Audio | Lossless, the same as the original up to 96 kHz, if it has no DTS core. With one, almost | ETSI TS 102 114, clauses 7 and 8 |
 | Musepack | Stream versions 7 and 8, with exact seeks and length | Ported to Rust from libmpcdec (BSD) |
+| AMR | Narrowband (`.amr`, 8 kHz) and wideband (`.awb`, 16 kHz), with seeks and the exact length | Ported to Rust from opencore-amr (Apache 2.0) |
 | Speex | All its modes, from 8 to 32 kHz and more, mono and stereo, with seeks and the exact length | Ported to Rust from libspeex (BSD) |
-
-On the way: AMR.
 
 ## Using it
 
@@ -38,8 +37,8 @@ for unit in AccessUnits::new(&data) {
 
 Inside a container (Matroska, MP4), each packet goes to `decode` as it is. After a jump to another place, `reset`.
 
-Musepack has its own container, and Speex goes in an Ogg, so the whole file is opened (with `musepack::Reader` or with
-`speex::Reader`):
+Musepack and AMR have their own container, and Speex goes in an Ogg, so the whole file is opened (with
+`musepack::Reader`, `amr::Reader` or `speex::Reader`):
 
 ```rust
 let mut reader = nepantla_codecs::musepack::Reader::open(std::fs::File::open("song.mpc")?)?;
@@ -93,6 +92,10 @@ cargo run --release --example decode -- song.ac3 song.wav
 - Musepack gives the same samples as libmpcdec: in 14 files, the largest difference is 6·10⁻⁷, the rounding of `f32`.
 - Speex matches libspeex from some 95 dB below the audio, in every mode. It does not have what that library uses in calls to
   hide the packets that are lost.
+- AMR gives exactly the same samples as opencore-amr (without clearing the lowest bits, as that library does at the end),
+  also in the pauses and with damaged frames. It is different where that library is wrong: in wideband, after a lost
+  frame it goes silent instead of going on as the standard says (3GPP TS 26.191), and some numbers overflow when they are
+  rounded.
 - Compared with ffmpeg, only as a separate program, and with a file decoded by Nero. Without the random noise that the
   standard asks for, AC-3 matches ffmpeg from 90 to 140 dB below the audio. `tools/compare.py` does it with your files.
 - The core of DTS matches ffmpeg from 100 to 126 dB below the audio in the test files. With the tables of D.10, put there only to
