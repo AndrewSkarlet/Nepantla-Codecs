@@ -12,7 +12,7 @@ categories = ["multimedia::audio", "multimedia::encoding"]
 exclude = ["/tools", "/.github"]
 
 [features]
-default = ["ac3", "adpcm", "amr", "dts", "musepack", "speex"]
+default = ["ac3", "adpcm", "amr", "dts", "mpeg", "musepack", "speex"]
 # AC-3 (Dolby Digital) and E-AC-3 (Dolby Digital Plus)
 ac3 = []
 # ADPCM of the IMA and of Microsoft, in WAV files
@@ -21,6 +21,8 @@ adpcm = []
 amr = []
 # DTS (Coherent Acoustics) and DTS-HD Master Audio
 dts = []
+# The frames of MP1, MP2 and MP3, without decoding them
+mpeg = []
 # Musepack, stream versions 7 and 8. Under the 3-clause BSD licence of the library it comes from
 musepack = []
 # Speex. Under the 3-clause BSD licence of the library it comes from
@@ -45,6 +47,10 @@ required-features = ["amr"]
 [[test]]
 name = "dts"
 required-features = ["dts"]
+
+[[test]]
+name = "mpeg"
+required-features = ["mpeg"]
 
 [[test]]
 name = "musepack"

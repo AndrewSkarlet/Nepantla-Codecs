@@ -17,6 +17,12 @@ programa.
 | AMR | De banda estrecha (`.amr`, 8 kHz) y ancha (`.awb`, 16 kHz), con saltos y la duración exacta | Pasado a Rust desde opencore-amr (Apache 2.0) |
 | Speex | Todos sus modos, de 8 a 32 kHz y más, mono y estéreo, con saltos y la duración exacta | Pasado a Rust desde libspeex (BSD) |
 
+Y lo que hace falta de algunos contenedores y formatos que ya decodifican otros:
+
+| Módulo | Para qué |
+|---|---|
+| `mpeg` | Las tramas de un MP1, MP2 o MP3 y lo que dura de verdad, aunque no lo diga (VBR sin `Xing`) |
+
 ## Usarla
 
 ```toml

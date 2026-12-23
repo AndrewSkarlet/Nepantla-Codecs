@@ -22,6 +22,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+#[allow(dead_code)] // Some modules do not decode
 mod audio;
 #[allow(dead_code)] // Each format needs a part of it
 mod bits;
@@ -30,7 +31,14 @@ mod error;
 mod mdct;
 #[cfg(feature = "speex")]
 mod ogg;
-#[cfg(any(feature = "ac3", feature = "adpcm", feature = "amr", feature = "musepack", feature = "speex"))]
+#[cfg(any(
+    feature = "ac3",
+    feature = "adpcm",
+    feature = "amr",
+    feature = "mpeg",
+    feature = "musepack",
+    feature = "speex"
+))]
 mod source;
 
 #[cfg(feature = "ac3")]
@@ -41,6 +49,8 @@ pub mod adpcm;
 pub mod amr;
 #[cfg(feature = "dts")]
 pub mod dts;
+#[cfg(feature = "mpeg")]
+pub mod mpeg;
 #[cfg(feature = "musepack")]
 pub mod musepack;
 #[cfg(feature = "speex")]

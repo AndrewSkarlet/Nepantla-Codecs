@@ -16,6 +16,12 @@ Audio decoders in pure Rust: no dependencies, no C and no `unsafe`. They were bo
 | AMR | Narrowband (`.amr`, 8 kHz) and wideband (`.awb`, 16 kHz), with seeks and the exact length | Ported to Rust from opencore-amr (Apache 2.0) |
 | Speex | All its modes, from 8 to 32 kHz and more, mono and stereo, with seeks and the exact length | Ported to Rust from libspeex (BSD) |
 
+And what is needed of some containers and formats that others already decode:
+
+| Module | What for |
+|---|---|
+| `mpeg` | The frames of an MP1, MP2 or MP3 and how long it really is, even if it does not say so (VBR without `Xing`) |
+
 ## Using it
 
 ```toml

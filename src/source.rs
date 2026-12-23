@@ -24,6 +24,11 @@ impl<R: Read + Seek> Source<R> {
         Self { reader, at: None, buffer: Vec::new(), start: 0 }
     }
 
+    #[allow(dead_code)] // Not every format needs it
+    pub fn into_inner(self) -> R {
+        self.reader
+    }
+
     /// How many bytes the file has
     #[allow(dead_code)] // Not every format needs it
     pub fn length(&mut self) -> Result<u64> {

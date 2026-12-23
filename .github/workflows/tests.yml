@@ -26,7 +26,7 @@ jobs:
       - run: cargo +1.100 fmt --check
       - run: cargo +1.100 clippy --all-targets
       - run: |
-          for format in ac3 adpcm amr dts musepack speex; do
+          for format in ac3 adpcm amr dts mpeg musepack speex; do
             cargo +1.100 clippy --all-targets --no-default-features --features $format
           done
 
