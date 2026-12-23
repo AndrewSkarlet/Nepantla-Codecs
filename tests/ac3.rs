@@ -1,0 +1,178 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! AC-3 and E-AC-3 with the files of `tests/ac3`, which are tones and noise made for this (see its README)
+
+use nepantla_codecs::ac3::{AccessUnits, Decoder, Format, FrameHeader, Options, StreamType};
+use nepantla_codecs::{Channels, Error};
+
+fn file(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{}/tests/ac3/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+/// All the samples, with the channels
+fn decode(data: &[u8]) -> (Vec<f32>, Channels) {
+    let (mut decoder, mut all, mut channels) = (Decoder::new(), Vec::new(), Channels::NONE);
+    for unit in AccessUnits::new(data) {
+        let audio = decoder.decode(unit).unwrap();
+        all.extend_from_slice(audio.samples());
+        channels = audio.channels();
+    }
+    (all, channels)
+}
+
+fn surround() -> Channels {
+    use Channels as C;
+    C::STEREO | C::FRONT_CENTER | C::LFE | C::SIDE_LEFT | C::SIDE_RIGHT
+}
+
+/// The same samples as another decoder, up to the rounding to 16 bits. These files ask for no noise in the place of
+/// the mantissas with no bits, so there is only one right answer
+#[test]
+fn it_gives_the_same_as_another_decoder() {
+    let files = [
+        ("51_448", 48_000, surround(), 448),
+        ("stereo_192", 48_000, Channels::STEREO, 192),
+        ("stereo_44100", 44_100, Channels::STEREO, 128),
+        ("stereo_32000", 32_000, Channels::STEREO, 64),
+        ("mono_96", 48_000, Channels::FRONT_CENTER, 96),
+    ];
+    for (name, rate, channels, kbps) in files {
+        let data = file(&format!("{name}.ac3"));
+        let h = FrameHeader::parse(&data).unwrap();
+        assert_eq!((h.format, h.stream_type, h.substream), (Format::Ac3, StreamType::Independent, 0));
+        assert_eq!((h.sample_rate, h.channels, h.frames, h.dual_mono), (rate, channels, 1536, false), "{name}");
+        // Exact, or one word less at 44.1 kHz
+        let size = kbps * 1000 / 8 * 1536 / rate as usize;
+        assert!(h.frame_size == size || h.frame_size == size / 2 * 2, "{name}: {}", h.frame_size);
+
+        let (samples, got) = decode(&data);
+        assert_eq!(got, channels, "{name}");
+        let expected = file(&format!("{name}.s16"));
+        assert_eq!(samples.len(), expected.len() / 2, "{name}");
+        for (i, (x, e)) in samples.iter().zip(expected.chunks_exact(2)).enumerate() {
+            let e = i16::from_le_bytes([e[0], e[1]]) as f32;
+            assert!((x * 32768.0 - e).abs() < 1.0, "{name}: sample {i} is {} and not {e}", x * 32768.0);
+        }
+    }
+}
+
+/// Each tone is in its channel. In this one the encoder leaves the noise on
+#[test]
+fn eac3_has_each_tone_in_its_channel() {
+    let data = file("51_384.eac3");
+    let h = FrameHeader::parse(&data).unwrap();
+    assert_eq!((h.format, h.sample_rate, h.frames, h.channels), (Format::Eac3, 48_000, 1536, surround()));
+    let (samples, channels) = decode(&data);
+    assert_eq!(channels, surround());
+    let tones = [300.0, 500.0, 700.0, 50.0, 1100.0];
+    let amplitudes = [0.3, 0.3, 0.2, 0.3, 0.2];
+    let frames: Vec<&[f32]> = samples.chunks_exact(6).skip(1920).take(9600).collect();
+    for (channel, (hz, amplitude)) in tones.into_iter().zip(amplitudes).enumerate() {
+        let level = |hz: f64| {
+            let (re, im) = frames.iter().enumerate().fold((0.0, 0.0), |(re, im), (i, f)| {
+                let (s, c) = (2.0 * std::f64::consts::PI * hz * i as f64 / 48_000.0).sin_cos();
+                (re + f[channel] as f64 * c, im + f[channel] as f64 * s)
+            });
+            2.0 * (re * re + im * im).sqrt() / frames.len() as f64
+        };
+        assert!((level(hz) - amplitude).abs() < 0.002, "channel {channel}: {} at {hz} Hz", level(hz));
+        for other in tones.into_iter().filter(|t| *t != hz) {
+            assert!(level(other) < 0.002, "channel {channel}: {} at {other} Hz", level(other));
+        }
+    }
+}
+
+/// Coming from another place, everything is the same from the second access unit on: the first one needs what goes
+/// before it
+#[test]
+fn it_gives_the_same_after_a_seek() {
+    for name in ["51_448.ac3", "stereo_192.ac3", "51_384.eac3"] {
+        let data = file(name);
+        let units: Vec<&[u8]> = AccessUnits::new(&data).collect();
+        let (all, channels) = decode(&data);
+        let size = 1536 * channels.count();
+        let mut decoder = Decoder::new();
+        decoder.decode(units[0]).unwrap();
+        decoder.reset();
+        decoder.decode(units[2]).unwrap();
+        assert_eq!(decoder.decode(units[3]).unwrap().samples(), &all[3 * size..4 * size], "{name}");
+    }
+}
+
+#[test]
+fn it_finds_the_frames_among_other_things() {
+    let data = file("stereo_192.ac3");
+    let units: Vec<&[u8]> = AccessUnits::new(&data).collect();
+    assert_eq!((units.len(), units.concat()), (8, data.clone()));
+
+    // Rubbish in front with something that looks like a header, and half a frame at the end
+    let mut other = vec![0x0b, 0x77, 0x0b, 0x77, 1, 2, 0x14, 0x40, 0x4b, 9, 9, 9];
+    other.extend([7; 1000]);
+    other.extend(&data);
+    other.extend(&data[..300]);
+    let mut found = AccessUnits::new(&other);
+    assert_eq!(found.by_ref().collect::<Vec<_>>(), units);
+    assert!(found.remaining().is_empty());
+
+    // Several in the same packet, and some filling after them
+    let mut packet = data[..768 * 3].to_vec();
+    packet.extend([0; 5]);
+    let (all, _) = decode(&data);
+    let mut decoder = Decoder::new();
+    assert_eq!(decoder.decode(&packet).unwrap().samples(), &all[..1536 * 2 * 3]);
+}
+
+#[test]
+fn a_damaged_frame_is_an_error_and_the_next_one_goes_on() {
+    let data = file("stereo_192.ac3");
+    let (all, _) = decode(&data);
+    let mut units: Vec<Vec<u8>> = AccessUnits::new(&data).map(<[u8]>::to_vec).collect();
+    units[2][400] ^= 0x10;
+    let mut decoder = Decoder::new();
+    let results: Vec<_> = units.iter().map(|u| decoder.decode(u).map(|a| a.samples().to_vec())).collect();
+    assert_eq!(results[2], Err(Error::Checksum));
+    assert_eq!(results[1].as_deref(), Ok(&all[3072..6144]));
+    assert_eq!(results[4].as_deref(), Ok(&all[4 * 3072..5 * 3072]));
+
+    assert_eq!(decoder.decode(&units[0][..500]).err(), Some(Error::Truncated));
+    assert_eq!(decoder.decode(&units[0][..5]).err(), Some(Error::Truncated));
+    assert_eq!(decoder.decode(&[]).err(), Some(Error::Truncated));
+    assert_eq!(decoder.decode(&[0; 100]).err(), Some(Error::Invalid("no sync word")));
+}
+
+/// Whatever the data is, there is an error or some audio: it never panics nor makes up more samples
+#[test]
+fn it_survives_any_data() {
+    let mut random = 0x1234_5678u32;
+    let mut next = move || {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        random as usize
+    };
+    let mut decoder = Decoder::with_options(Options { verify: false, ..Default::default() });
+    let (mut good, mut bad) = (0, 0);
+    for name in ["51_448.ac3", "stereo_192.ac3", "mono_96.ac3", "51_384.eac3"] {
+        let data = file(name);
+        let units: Vec<&[u8]> = AccessUnits::new(&data).collect();
+        for round in 0..1500 {
+            let mut unit = units[round % units.len()].to_vec();
+            let size = unit.len();
+            // Most of what decides how to read the rest is at the start
+            for _ in 0..1 + next() % 4 {
+                let at = if next() % 2 == 0 { 5 + next() % 60 } else { 5 + next() % (size - 5) };
+                unit[at] ^= 1 << (next() % 8);
+            }
+            match decoder.decode(&unit) {
+                Ok(audio) => {
+                    assert!(audio.frames() <= 1536 * 40 && audio.samples().iter().all(|s| s.is_finite()));
+                    good += 1;
+                }
+                Err(_) => bad += 1,
+            }
+        }
+    }
+    assert!(good > 500 && bad > 500, "{good} and {bad}");
+}

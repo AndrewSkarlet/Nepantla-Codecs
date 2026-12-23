@@ -1,0 +1,34 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Audio decoders in pure Rust, with no dependencies and no `unsafe`.
+//!
+//! Each decoder takes the compressed frames (from a raw file or from a container) and gives back
+//! interleaved samples in an [`AudioBuffer`], with the position of every channel.
+//!
+//! ```no_run
+//! use nepantla_codecs::ac3::{AccessUnits, Decoder};
+//!
+//! let data = std::fs::read("song.ac3")?;
+//! let mut decoder = Decoder::new();
+//! for unit in AccessUnits::new(&data) {
+//!     let audio = decoder.decode(unit)?;
+//!     println!("{} Hz, {} channels, {} frames", audio.sample_rate(), audio.channels().count(), audio.frames());
+//! }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod audio;
+mod bits;
+mod error;
+mod mdct;
+
+#[cfg(feature = "ac3")]
+pub mod ac3;
+
+pub use audio::{AudioBuffer, Channels};
+pub use error::{Error, Result};
