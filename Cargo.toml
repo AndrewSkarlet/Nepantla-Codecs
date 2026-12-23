@@ -12,7 +12,7 @@ categories = ["multimedia::audio", "multimedia::encoding"]
 exclude = ["/tools", "/.github"]
 
 [features]
-default = ["aac", "ac3", "adpcm", "amr", "dts", "mp4", "mpeg", "musepack", "ogg", "pcm", "speex"]
+default = ["aac", "ac3", "adpcm", "amr", "dts", "matroska", "mp4", "mpeg", "musepack", "ogg", "pcm", "speex"]
 # Whether AAC is in fact HE-AAC, without decoding it
 aac = []
 # AC-3 (Dolby Digital) and E-AC-3 (Dolby Digital Plus)
@@ -23,6 +23,8 @@ adpcm = []
 amr = []
 # DTS (Coherent Acoustics) and DTS-HD Master Audio
 dts = []
+# The Matroska container (MKA, MKV and WebM)
+matroska = []
 # What the encoder added to the tracks of an MP4
 mp4 = []
 # The frames of MP1, MP2 and MP3, without decoding them
@@ -55,6 +57,10 @@ required-features = ["amr"]
 [[test]]
 name = "dts"
 required-features = ["dts"]
+
+[[test]]
+name = "matroska"
+required-features = ["matroska"]
 
 [[test]]
 name = "mp4"

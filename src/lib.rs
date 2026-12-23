@@ -42,6 +42,8 @@ pub mod adpcm;
 pub mod amr;
 #[cfg(feature = "dts")]
 pub mod dts;
+#[cfg(feature = "matroska")]
+pub mod matroska;
 #[cfg(feature = "mp4")]
 pub mod mp4;
 #[cfg(feature = "mpeg")]

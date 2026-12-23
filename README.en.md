@@ -21,6 +21,7 @@ And what is needed of some containers and formats that others already decode:
 | Module | What for |
 |---|---|
 | `aac` | Whether AAC is in fact HE-AAC, which many files do not say |
+| `matroska` | The tracks and the packets of an MKA, MKV or WebM, with exact seeks, with an index or without it, and also cut short |
 | `mp4` | What the encoder added at the start and at the end of an M4A (its edit list), for songs to follow each other with no gap |
 | `mpeg` | The frames of an MP1, MP2 or MP3 and how long it really is, even if it does not say so (VBR without `Xing`) |
 | `ogg` | Where the last whole page of an Ogg that is cut short ends |
