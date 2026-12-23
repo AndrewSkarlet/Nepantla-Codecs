@@ -489,9 +489,9 @@ pub(super) mod testing {
                 }
             }
             let used = |band: usize| (0..2).filter(move |c| self.channels[*c].quantizer[band] != 0);
-            for band in 0..=highest {
+            (0..=highest).for_each(|band| {
                 used(band).for_each(|c| assert!(put(w, SCALE_KIND_CODES, self.channels[c].scale_kind[band] as i32)));
-            }
+            });
             for band in 0..=highest {
                 for i in used(band) {
                     let c = &self.channels[i];

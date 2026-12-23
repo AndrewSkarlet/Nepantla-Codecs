@@ -376,21 +376,21 @@ impl Reader<'_> {
                 if s.coupling[block] {
                     s.exponents[COUPLING][block] = b.read(2)? as u8;
                 }
-                for channel in 0..self.full {
-                    s.exponents[channel][block] = b.read(2)? as u8;
+                for exponents in &mut s.exponents[..self.full] {
+                    exponents[block] = b.read(2)? as u8;
                 }
             }
         } else {
             if coupled > 0 {
                 s.exponents[COUPLING] = FRAME_EXPONENTS[b.read(5)? as usize];
             }
-            for channel in 0..self.full {
-                s.exponents[channel] = FRAME_EXPONENTS[b.read(5)? as usize];
+            for exponents in &mut s.exponents[..self.full] {
+                *exponents = FRAME_EXPONENTS[b.read(5)? as usize];
             }
         }
         if h.lfe {
-            for block in 0..blocks {
-                s.exponents[LFE][block] = b.read(1)? as u8;
+            for exponents in &mut s.exponents[LFE][..blocks] {
+                *exponents = b.read(1)? as u8;
             }
         }
         if h.stream_type == StreamType::Independent && (blocks == 6 || b.flag()?) {

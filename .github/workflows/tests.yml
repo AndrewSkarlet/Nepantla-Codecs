@@ -13,15 +13,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test
+      - run: cargo +stable doc --no-deps
+
+  # A fixed version, because each new one has new opinions about the style
+  style:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install 1.100 --profile minimal --component clippy,rustfmt
+      - run: cargo +1.100 fmt --check
+      - run: cargo +1.100 clippy --all-targets
       - run: |
           for format in ac3 amr dts musepack speex; do
-            cargo clippy --all-targets --no-default-features --features $format
+            cargo +1.100 clippy --all-targets --no-default-features --features $format
           done
-      - run: cargo test
-      - run: cargo doc --no-deps
 
   # The oldest Rust that Cargo.toml promises
   oldest-rust:
