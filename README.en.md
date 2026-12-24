@@ -75,7 +75,8 @@ cargo run --release --example decode -- song.ac3 song.wav
   ```
 
 - **Level of the dialogue.** `FrameHeader::dialogue_level` has it, but it is not applied.
-- **Channels.** All of them come out, with no mix to stereo, in the order of a WAV file.
+- **Channels.** All of them come out, with no mix to stereo, in the order of a WAV file. If an `.ac3` file changes them in the
+  middle, as in what is recorded from a broadcast, `ac3::Reader` always gives the same ones: those of the part with the most.
 - **Damaged data.** A frame with a wrong check sum is an error, and the next one goes on. No file should ever cause a
   `panic`: if one does, it is a bug.
 - **What is missing in AC-3.** The processing of the noise before transients (E.2.7), which is an optional improvement. Atmos

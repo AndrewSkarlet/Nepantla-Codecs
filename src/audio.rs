@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use std::f32::consts::FRAC_1_SQRT_2;
 use std::fmt;
 use std::ops::{BitOr, BitOrAssign};
 
@@ -79,6 +80,10 @@ impl Channels {
     pub const NONE: Channels = Channels(0);
     /// Left and right
     pub const STEREO: Channels = Channels(0b11);
+    /// All the ones of a side
+    const LEFT: Channels = Channels(1 | 1 << 4 | 1 << 6 | 1 << 9 | 1 << 12 | 1 << 15 | 1 << 19 | 1 << 24 | 1 << 26);
+    const RIGHT: Channels =
+        Channels(1 << 1 | 1 << 5 | 1 << 7 | 1 << 10 | 1 << 14 | 1 << 17 | 1 << 20 | 1 << 25 | 1 << 27);
 
     /// The set as bits
     pub const fn bits(self) -> u32 {
@@ -163,6 +168,41 @@ impl AudioBuffer {
         self.samples.len() / self.channels.count().max(1)
     }
 
+    /// The same audio with other channels: each one in its place, and silence in the ones that it does not have. What has no
+    /// place there is heard from the front, 3 dB lower, as in a mix to stereo; the low frequency effects are not
+    #[allow(dead_code)] // Not every format needs it
+    pub(crate) fn rearrange(&mut self, channels: Channels, spare: &mut Vec<f32>) {
+        use Channels as C;
+        if self.channels == channels {
+            return;
+        }
+        let centre = channels.index_of(C::FRONT_CENTER);
+        let left = channels.index_of(C::FRONT_LEFT).or(centre);
+        let right = channels.index_of(C::FRONT_RIGHT).or(centre);
+        // Where each one goes, how much of it, and whether it is also in a second place
+        let places: Vec<(Option<usize>, Option<usize>, f32)> = (self.channels.iter())
+            .map(|c| match channels.index_of(c) {
+                Some(place) => (Some(place), None, 1.0),
+                None if (C::LFE | C::LFE2).contains(c) => (None, None, 0.0),
+                None if C::LEFT.contains(c) => (left, None, FRAC_1_SQRT_2),
+                None if C::RIGHT.contains(c) => (right, None, FRAC_1_SQRT_2),
+                None => (left, right, FRAC_1_SQRT_2),
+            })
+            .collect();
+        spare.clear();
+        spare.resize(self.frames() * channels.count(), 0.0);
+        let new = spare.chunks_exact_mut(channels.count().max(1));
+        for (from, to) in self.samples.chunks_exact(self.channels.count().max(1)).zip(new) {
+            for (x, (one, other, gain)) in from.iter().zip(&places) {
+                for place in one.iter().chain(other) {
+                    to[*place] += x * gain;
+                }
+            }
+        }
+        std::mem::swap(&mut self.samples, spare);
+        self.channels = channels;
+    }
+
     pub(crate) fn clear(&mut self) {
         *self = AudioBuffer { samples: std::mem::take(&mut self.samples), ..Default::default() };
         self.samples.clear();
@@ -181,5 +221,25 @@ mod tests {
         assert_eq!(c.index_of(Channels::SIDE_LEFT), Some(3));
         assert_eq!(c.index_of(Channels::FRONT_CENTER), None);
         assert_eq!(c.iter().last(), Some(Channels::SIDE_RIGHT));
+    }
+
+    #[test]
+    fn every_channel_goes_to_its_place_or_to_its_side() {
+        use Channels as C;
+        // The names say the side
+        let side = |s| C::NAMES.iter().filter(|(_, n)| n[1..].contains(s)).fold(0, |all, (bit, _)| all | 1 << bit);
+        assert_eq!((C::LEFT.0, C::RIGHT.0), (side('L'), side('R')));
+
+        let five = C::STEREO | C::FRONT_CENTER | C::LFE | C::SIDE_LEFT | C::SIDE_RIGHT;
+        let with = |channels: Channels, samples: &[f32], new: Channels| {
+            let mut b = AudioBuffer { channels, samples: samples.to_vec(), ..Default::default() };
+            b.rearrange(new, &mut Vec::new());
+            assert_eq!((b.channels(), b.frames()), (new, samples.len() / channels.count()));
+            b.samples.iter().map(|x| (x * 100.0).round() as i32).collect::<Vec<_>>()
+        };
+        assert_eq!(with(C::STEREO, &[0.1, 0.2, 0.3, 0.4], five), [10, 20, 0, 0, 0, 0, 30, 40, 0, 0, 0, 0]);
+        assert_eq!(with(five, &[0.1, 0.2, 0.4, 1.0, 0.2, 0.3], C::STEREO), [10 + 28 + 14, 20 + 28 + 21]);
+        assert_eq!(with(C::FRONT_CENTER, &[0.5], C::STEREO), [35, 35]);
+        assert_eq!(with(C::STEREO, &[0.2, 0.4], C::FRONT_CENTER), [42]);
     }
 }

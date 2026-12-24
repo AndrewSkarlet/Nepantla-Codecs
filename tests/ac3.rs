@@ -249,3 +249,47 @@ fn a_reader_goes_on_after_damaged_frames() {
     let data = [&[1; 5_000][..], &good[..], &[7; 300][..]].concat();
     assert_eq!(rest(&mut Reader::open(Cursor::new(data)).unwrap()), expected);
 }
+
+/// As in what is recorded from a broadcast: every frame comes out with the same channels, each one in its place
+#[test]
+fn a_reader_keeps_the_same_channels_when_the_file_changes_them() {
+    let (stereo, surround_file, mono) = (file("stereo_192.ac3"), file("51_448.ac3"), file("mono_96.ac3"));
+    let (two, _) = decode(&stereo);
+    // Also with only a few of the other ones: that is not damage
+    let long = [stereo.repeat(20), surround_file.clone()].concat();
+    for data in [[&stereo[..], &surround_file].concat(), [&surround_file[..], &stereo].concat(), long] {
+        let mut reader = Reader::open(Cursor::new(data.clone())).unwrap();
+        assert_eq!(reader.channels(), surround());
+        let mut all = Vec::new();
+        while let Some(audio) = reader.next_frame().unwrap() {
+            assert_eq!((audio.channels(), audio.frames()), (surround(), 1536));
+            all.extend_from_slice(audio.samples());
+        }
+        assert_eq!(all.len() as u64, 6 * reader.frames());
+        // The second frame of the stereo part, where the one before does not matter
+        let at = if data.starts_with(&stereo) { 0 } else { all.len() - two.len() * 3 } + 6 * 1536;
+        for (six, two) in all[at..at + 6 * 1536].chunks_exact(6).zip(two[2 * 1536..].chunks_exact(2)) {
+            assert_eq!(six, [two[0], two[1], 0.0, 0.0, 0.0, 0.0]);
+        }
+    }
+
+    // With no centre, what goes there is heard from both sides
+    let (one, _) = decode(&mono);
+    let mut reader = Reader::open(Cursor::new([&stereo[..], &mono].concat())).unwrap();
+    assert_eq!(reader.channels(), Channels::STEREO);
+    reader.seek(9 * 1536).unwrap();
+    let audio = reader.next_frame().unwrap().unwrap();
+    for (pair, x) in audio.samples().chunks_exact(2).zip(&one[1536..]) {
+        assert!(pair[0] == pair[1] && (pair[0] - x * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+    }
+
+    // With another sample rate it is not the same song
+    let mut reader = Reader::open(Cursor::new([&stereo[..], &file("stereo_32000.ac3")].concat())).unwrap();
+    let results: Vec<_> =
+        std::iter::from_fn(|| reader.next_frame().map(|a| a.map(|a| a.frames())).transpose()).collect();
+    assert!(results[..8].iter().all(|r| *r == Ok(1536)) && results.len() > 8, "{results:?}");
+    assert!(
+        results[8..].iter().all(|r| *r == Err(Error::Unsupported("another sample rate in the same file"))),
+        "{results:?}"
+    );
+}

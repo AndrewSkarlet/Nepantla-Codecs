@@ -66,7 +66,8 @@ cargo run --release --example decode -- cancion.ac3 cancion.wav
   ```
 
 - **Nivel de los diálogos.** `FrameHeader::dialogue_level` lo dice, pero no se aplica.
-- **Canales.** Salen todos, sin mezclar a estéreo, en el orden de un WAV.
+- **Canales.** Salen todos, sin mezclar a estéreo, en el orden de un WAV. Si un `.ac3` los cambia a la mitad, como lo grabado de la
+  televisión, `ac3::Reader` da siempre los mismos: los de la parte que más tiene.
 - **Datos dañados.** Una trama con la suma mal da error y la siguiente sigue. Ningún archivo debe provocar un `panic`: si
   pasa, es un fallo.
 - **Lo que falta en AC-3.** El tratamiento del ruido antes de los golpes (E.2.7), que es una mejora opcional. Los objetos de Atmos

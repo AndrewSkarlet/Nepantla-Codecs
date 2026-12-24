@@ -20,6 +20,8 @@ pub struct Reader<R> {
     decoder: Decoder,
     header: FrameHeader,
     channels: Channels,
+    /// To put the samples in other channels
+    spare: Vec<f32>,
     index: Index,
     /// Samples in the file
     frames: u64,
@@ -63,8 +65,8 @@ impl<R: Read + Seek> Reader<R> {
         let mut source = Source::new(reader);
         let length = source.length()?;
         let first = unit_at(&mut source, 0, WINDOW as u64)?.ok_or(Error::Invalid("that is not an AC-3 file"))?;
-        let channels = channels(source.bytes(first.at, first.size)?);
-        let (index, frames) = match even(&mut source, &first, length)? {
+        let mut channels = Channels::NONE;
+        let (index, frames) = match even(&mut source, &first, length, &mut channels)? {
             Some(count) => {
                 (Index::Even { start: first.at, size: first.size as u64 }, count * first.header.frames as u64)
             }
@@ -72,6 +74,7 @@ impl<R: Read + Seek> Reader<R> {
                 let (mut places, mut count, mut frames, mut at) = (Vec::new(), 0, 0, first.at);
                 while let Some(unit) = unit_at(&mut source, at, length)? {
                     frames += unit.lost(at);
+                    widen(&mut channels, source.bytes(unit.at, unit.size)?);
                     if count % STEP == 0 {
                         places.push((unit.at, frames));
                     }
@@ -83,7 +86,8 @@ impl<R: Read + Seek> Reader<R> {
             }
         };
         let decoder = Decoder::with_options(options);
-        Ok(Self { source, decoder, header: first.header, channels, index, frames, next: 0, at: first.at, from: 0 })
+        let (header, at) = (first.header, first.at);
+        Ok(Self { source, decoder, header, channels, spare: Vec::new(), index, frames, next: 0, at, from: 0 })
     }
 
     /// The header of the first frame
@@ -91,7 +95,8 @@ impl<R: Read + Seek> Reader<R> {
         &self.header
     }
 
-    /// The channels of the first access unit, with the ones that its dependent frames add
+    /// The channels of everything that comes out. They can change in the middle of a file, as in what is recorded from a
+    /// broadcast: they are the ones of the access unit with the most of them, and the others are put in these
     pub fn channels(&self) -> Channels {
         self.channels
     }
@@ -134,6 +139,10 @@ impl<R: Read + Seek> Reader<R> {
             if self.from < self.next {
                 decoded?;
                 let out = &mut self.decoder.out;
+                if out.sample_rate != self.header.sample_rate {
+                    return Err(Error::Unsupported("another sample rate in the same file"));
+                }
+                out.rearrange(self.channels, &mut self.spare);
                 out.samples.drain(..self.from.saturating_sub(start) as usize * out.channels.count());
                 return Ok(Some(&self.decoder.out));
             }
@@ -182,22 +191,46 @@ fn unit_at<R: Read + Seek>(source: &mut Source<R>, mut at: u64, end: u64) -> Res
     Ok(None)
 }
 
-/// How many units there are, if all of them seem to have the size of the first one
-fn even<R: Read + Seek>(source: &mut Source<R>, first: &Unit, length: u64) -> Result<Option<u64>> {
+/// How many units there are, if all of them seem to have the size of the first one. It looks at the channels of some of them
+fn even<R: Read + Seek>(
+    source: &mut Source<R>,
+    first: &Unit,
+    length: u64,
+    channels: &mut Channels,
+) -> Result<Option<u64>> {
     let count = (length - first.at) / first.size as u64;
     let (mut looked, mut right) = (0, 0);
-    let spots = (0..8).chain((1..9).flat_map(|i| (0..3).map(move |j| count * i / 9 + j)));
+    // At the start, along the file, and at the end, further and further back
+    let along = (1..9).flat_map(|i| (0..3).map(move |j| count * i / 9 + j));
+    let spots = (0..8).chain(along).chain((0..6).filter_map(|i| count.checked_sub(1 << i)));
     for spot in spots.filter(|spot| *spot < count) {
-        let header = FrameHeader::parse(source.bytes(first.at + spot * first.size as u64, 64)?);
+        let at = first.at + spot * first.size as u64;
+        let unit = source.bytes(at, first.size)?;
         let like = |h: &FrameHeader| (h.frame_size, h.frames) == (first.header.frame_size, first.header.frames);
         looked += 1;
-        right += header.is_ok_and(|h| h.starts_unit() && like(&h)) as u32;
+        if FrameHeader::parse(unit).is_ok_and(|h| h.starts_unit() && like(&h)) {
+            right += 1;
+            widen(channels, unit);
+        } else if unit_at(source, at, length)?
+            .is_some_and(|next| next.size != first.size || (next.at - first.at) % first.size as u64 != 0)
+        {
+            // Not only damaged: from some place on they have another size, or are not where they would be
+            return Ok(None);
+        }
     }
     // Some of them can be damaged
     Ok((4 * right >= 3 * looked).then_some(count))
 }
 
-/// All the channels of an access unit
+/// Leaves the channels of an access unit, if they are more
+fn widen(most: &mut Channels, unit: &[u8]) {
+    let channels = channels(unit);
+    if channels.count() > most.count() {
+        *most = channels;
+    }
+}
+
+/// All the channels of an access unit, with the ones that its dependent frames add
 fn channels(mut unit: &[u8]) -> Channels {
     let (mut all, mut first) = (Channels::NONE, true);
     while let Ok(h) = FrameHeader::parse(unit) {

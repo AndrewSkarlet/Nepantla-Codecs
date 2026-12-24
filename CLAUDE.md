@@ -195,6 +195,10 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 - En Matroska en vivo con video, 5 de 400 saltos caían un paquete tarde: el bueno estaba al final del grupo anterior.
 - Al quitar el fork, un MKA cortado perdía sus etiquetas, y ninguna prueba lo notaba. De ahí salió `without_packets()`.
 - Matroska redondea a milisegundos: el retardo del AC-3 (256 muestras) se pone exacto, no se lee de ahí.
+- Un MP4 roto a propósito acababa con la pila, porque sus cajas se leían por recursión y sin tope: eso no es un `panic`, no se
+  atrapa y cierra el programa. **Lo que baja por recursión lleva un tope.** Los datos basura al azar no lo encontraron.
+- Un `.ac3` que cambiaba de canales a la mitad daba tramas con otros canales, y quien lo usaba las leía mal. Ahora salen siempre
+  los mismos (`AudioBuffer::rearrange`), y el lector nota que las tramas cambian de tamaño.
 - GitHub estuvo en rojo desde el primer commit y no se miró: un `clippy` más nuevo se quejaba. Por eso el estilo va con una
   versión fija. **Mira GitHub después de cada push.**
 - `4b935c5` se subió con una prueba en rojo, por encadenar comandos. Lo corrige `54d3ebe`.
