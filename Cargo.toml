@@ -12,7 +12,7 @@ categories = ["multimedia::audio", "multimedia::encoding"]
 exclude = ["/tools", "/.github"]
 
 [features]
-default = ["aac", "ac3", "adpcm", "amr", "dts", "matroska", "mp4", "mpeg", "musepack", "ogg", "pcm", "sacd", "speex"]
+default = ["aac", "ac3", "adpcm", "amr", "dst", "dts", "matroska", "mp4", "mpeg", "musepack", "ogg", "pcm", "sacd", "speex"]
 # Whether AAC is in fact HE-AAC, without decoding it
 aac = []
 # AC-3 (Dolby Digital) and E-AC-3 (Dolby Digital Plus)
@@ -21,6 +21,8 @@ ac3 = []
 adpcm = []
 # AMR and AMR-WB. Under the Apache License 2.0 of the library it comes from
 amr = []
+# DST, the compression of the Super Audio CD. Not finished: some of its frames are not decoded
+dst = []
 # DTS (Coherent Acoustics) and DTS-HD Master Audio
 dts = []
 # The Matroska container (MKA, MKV and WebM)

@@ -69,6 +69,7 @@ borra, y un fallo que enseñe algo se anota.
 | `pcm` (AIFF y CAF) | — | Sí, solo si están cortados |
 | `ogg` (última página entera) | — | Sí, solo si están cortados |
 | `sacd` (ISO de Super Audio CD, sin decodificar DST) | Deducido de dos discos | Sí: como una sola canción, si no trae DST |
+| `dst` (compresión del SACD, **sin terminar**) | Notas de la norma, patente US 6,348,879 y medido en dos archivos | No |
 | `aac` (detecta HE-AAC; no decodifica) | — | Sí. El HE-AAC lo decodifica Android |
 
 `matroska`, `mpeg`, `mp4`, `pcm`, `ogg`, `aac` y `adpcm` reemplazan los 13 parches de Symphonia: Nepantla usa ya la 0.6.1 publicada, sin fork. Nepantla
@@ -84,14 +85,14 @@ export RUSTFLAGS='-D warnings' RUSTDOCFLAGS='-D warnings'
 cargo +1.100 fmt --check
 cargo +1.100 test
 cargo +1.100 clippy --all-targets
-for f in aac ac3 adpcm amr dts matroska mp4 mpeg musepack ogg pcm sacd speex; do
+for f in aac ac3 adpcm amr dst dts matroska mp4 mpeg musepack ogg pcm sacd speex; do
   cargo +1.100 clippy --all-targets --no-default-features --features $f
 done
 cargo +1.100 doc --no-deps
 cargo +1.80 build
 ```
 
-**77 pruebas y 11 ejemplos de la documentación, 0 fallos.** No encadenes el push con `;` detrás de las pruebas: usa `&&`, o
+**96 pruebas y 13 ejemplos de la documentación, 0 fallos.** No encadenes el push con `;` detrás de las pruebas: usa `&&`, o
 mira el código de salida.
 
 - **Archivos de prueba.** Solo tonos y ruido generados, en `tests/<formato>/`, con un README que dice cómo se hicieron. Las
@@ -117,6 +118,7 @@ mira el código de salida.
 | AMR, banda ancha | Idéntico, salvo donde el original se equivoca (abajo) |
 | ADPCM | MS, igual que ffmpeg; IMA, igual que `audioop` de Python |
 | Matroska | Los mismos paquetes que ffprobe en 10 archivos, y 3000 saltos, todos al paquete exacto |
+| DST | 85 tramas de dos archivos (2 y 5 canales) y una propia: lo mismo que ffmpeg al pasarlas a PCM |
 | Basura al azar | Más de 4 millones de tramas de AMR y 32 000 de DTS, sin `panic` |
 
 Velocidad en un servidor de 2,1 GHz con un hilo, aproximada: AC-3 5.1, 200 veces el tiempo real; E-AC-3 7.1, 110; Musepack,
@@ -155,7 +157,10 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 6. **AC-3 dentro de un WAV** (IEC 61937): no se reconoce ni se probó.
 7. **Pruebas que faltan:** el detector de HE-AAC solo tiene tramas sintéticas en el repo (con archivos reales se probó en
     local); en 32 bits compila, y las pruebas no se han corrido.
-8. **Un solo ejemplo** (`examples/decode.rs`), y no abre contenedores.
+8. **DST, para abrir discos** (`src/dst.rs`, en `adrcldev/bold-maxwell-h5fwkq`). Faltan los filtros y las tablas comprimidos, y las tablas de una
+   entrada: lo que dicen las notas de Andrew no lo acepta ffmpeg, y hay que volver a mirar la norma. Faltan los segmentos, que ffmpeg 6.1.1
+   tampoco lee. La trama sin comprimir sigue las notas, sin comprobar: ffmpeg 6.1.1 la lee mal. Falta probarlo con el disco de Andrew.
+9. **Un solo ejemplo** (`examples/decode.rs`), y no abre contenedores.
 
 ### De Nepantla, relacionados
 
@@ -165,7 +170,7 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
   app, y la MPL, decir dónde está el código: hay que ponerlo antes de repartirla. Están en `LICENSES/`.
 - **MKA hechos con ffmpeg:** no salen el título, el álbum ni la carátula, y el artista aparece como artista del álbum. Ya
   pasaba antes.
-- **DST:** hace falta una copia legítima de la norma (ISO/IEC 14496-3, parte 10). Andrew la busca en una biblioteca. Los detalles, en
+- **DST:** Andrew ya leyó la norma (ISO/IEC 14496-3:2019, subparte 10) en una biblioteca y pasó notas con sus palabras (pendiente 8). Los detalles, en
   `docs/ESTADO-codecs.md` de Nepantla. Ojo: `dst-decoder` y `sacd-rs` dicen Apache 2.0, pero vienen de `sacd-ripper`.
 - **ISO de SACD:** `sacd` ya la lee. Falta DST, y ver discos con títulos en japonés, con multicanal sin comprimir y de 4 u 8 GB enteros.
 - **WMA:** no es viable sin FFmpeg, porque no hay norma pública.
@@ -189,6 +194,8 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 - libmpc trae una cabecera LGPL (`minimax.h`) y un `crc32.c` sin licencia clara. No se portaron.
 
 **Nuestros**
+- En DST, las notas de la norma traían varios datos que no eran (el índice de la tabla, el ancho del decodificador aritmético, el bit extra). **Los
+  apuntes se prueban con tramas reales antes de darlos por buenos**, y una prueba con lo que esos archivos no usan encontró otro más.
 - El detector de HE-AAC pasaba sus pruebas y fallaba en 4 archivos reales: el relleno puede llevar cualquier cosa. **Prueba
   con archivos de otros codificadores antes de darlo por bueno.**
 - AMR sonaba con otro volumen al saltar justo después de una pausa: el decodificador recuerda la voz de antes.
@@ -224,9 +231,15 @@ Para que quien siga pueda decir con certeza de dónde salió todo:
   estéreo sin comprimir. Antes se habían visto la cabecera de `sacddec.c` de FFmpeg (LGPL), con su comentario general, y unas 40 líneas
   sueltas de `sacd-rs` (nombres de las marcas y tamaños de bloque). Ningún algoritmo. La única especificación encontrada está
   marcada «Confidencial» por Philips: se vieron su portada y algunos resultados de búsqueda, y se descartó. No usarla.
+- **`dst`** (24 dic 2026): la norma no se le dio a la IA, porque parece que las condiciones de la ISO no lo permiten; no se pudieron abrir para
+  confirmarlo. Andrew la leyó y contestó un cuestionario. De la muestra pública de la enmienda 6 se leyeron los apartados 10.3.2 a 10.4.4. La
+  cabecera sale de la patente US 6,348,879, vencida. El decodificador aritmético, el índice de la tabla, el historial inicial y el bit extra están
+  medidos con `dst-64fs44-2ch.dff` y `2ch-dsd_5ch-dst.iso`, de la colección de FFmpeg, y con ffmpeg como programa aparte. No se abrió código. La IA
+  probó antes que otros los valores que recordaba (12 bits, desplazamiento de 3), y quedaron porque dan los bits exactos.
 - Quien escribió esto es un modelo de IA, y no puede asegurar que en su entrenamiento no hubiera código parecido.
 
-**Patentes** (de foros y noticias; no es consejo legal): AC-3, vencidas en 2017; E-AC-3, parece que en enero de 2026; el
+**Patentes** (de foros y noticias; no es consejo legal): DST, las que se encontraron de Philips en EE. UU. figuran vencidas en Google Patents, la
+última en junio de 2025; AC-3, vencidas en 2017; E-AC-3, parece que en enero de 2026; el
 núcleo de DTS, vencidas por cálculo de fechas; DTS-HD, quizá hasta febrero de 2027; HE-AAC, probablemente vigentes, y por eso
 lo decodifica Android.
 

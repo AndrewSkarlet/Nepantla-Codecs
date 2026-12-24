@@ -28,6 +28,8 @@ And what is needed of some containers and formats that others already decode:
 | `mpeg` | The frames of an MP1, MP2 or MP3 and how long it really is, even if it does not say so (VBR without `Xing`) |
 | `ogg` | Where the last whole page of an Ogg that is cut short ends |
 | `pcm` | Where the samples of an AIFF or a CAF are, also if it is cut short |
+| `sacd` | The image of a Super Audio CD (`.iso`): the disc, its areas, the tracks with their titles, and the frames of its audio with exact seeks. It does not decode DST: that is in `dst` |
+| `dst` | DST, the lossless compression of the Super Audio CD: what comes out of a frame is its DSD bits, not `f32`. **Not finished**: compressed filters and tables, and segments, are missing |
 
 ## Using it
 
@@ -96,6 +98,17 @@ cargo run --release --example decode -- song.ac3 song.wav
 - **When only the core is heard.** With DTS-ES, DTS 96/24, DTS-HD High Resolution, and Master Audio at a higher rate than its
   core. DTS Express has no core, and is not decoded. Of 192 kHz it gives half, 96 kHz, as the standard allows.
 - **In a WAV or a CD**, DTS has its bytes the other way round or goes in words of 14 bits: `Packing` knows them.
+
+### Super Audio CD
+
+- **Where it comes from.** There is no public standard of how these discs are written. `sacd` was worked out from the data of two: one
+  all in DST, and a very short one with the stereo not compressed. What those two did not have is not known: tell me if a disc of yours does not open.
+- **DST.** Many discs are compressed like this, above all the ones that also have multichannel. `Area::coding` says so, and the frames are given as they are.
+  `dst::Decoder` decodes them if their filters and tables are not compressed and they have no segments; the others give `Error::Unsupported`. In 85 frames
+  of two files, with 2 and 5 channels, the result is the same as in ffmpeg.
+- **Sectors.** Of 2048 bytes, or of 2064, depending on the program that made the copy.
+- **Texts.** Those of Western Europe are read. The others (Japanese, Chinese, Korean) are given as they come in `Text::bytes`, with the number that the disc gives them.
+- **Virtual tracks.** The whole disc is a single stream: `Track::start` and `Track::frames` say where each one is, in 1/75 of a second.
 
 ## How it is made
 
