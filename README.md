@@ -4,6 +4,8 @@ Decodificadores de audio en Rust puro: sin dependencias, sin C y sin `unsafe`. N
 [Nepantla](https://github.com/AndrewSkarlet/Nepantla), un reproductor de música para Android, y sirven para cualquier
 programa.
 
+Es una primera versión, la 0.1.0, y su interfaz puede cambiar. Nepantla ya la usa.
+
 *[Read this in English](README.en.md)*
 
 | Formato | Qué decodifica | De dónde sale |

@@ -4,13 +4,15 @@ Decodificadores de audio en Rust puro, hechos para [Nepantla](https://github.com
 quiera usar. Este archivo dice las reglas, cómo se prueba, qué falta, qué falló y qué se propone. Lo que ve quien usa la
 librería está en `README.md` y `README.en.md`.
 
-Estado al 23 de diciembre de 2026, en `a7a8b4c`. **Al terminar algo, actualiza aquí su fila**: un pendiente resuelto se
+Estado al 24 de diciembre de 2026, en `c4b442d`, que es el que usa Nepantla 0.31.0. **Al terminar algo, actualiza aquí su fila**: un pendiente resuelto se
 borra, y un fallo que enseñe algo se anota.
 
 ## Reglas
 
 **De quién es cada decisión**
-- Sin merge ni PR si no se piden. `main` solo tiene la licencia: el trabajo está en `adrcldev/happy-hawking-7igos8`.
+- Sin merge ni PR si no se piden. El trabajo está en `adrcldev/happy-hawking-7igos8`; Andrew pidió su PR a `main` el 24 de diciembre de 2026.
+- **Nepantla fija un commit de aquí por su hash.** No se reescribe el historial, y un PR se une con «merge commit», no con «squash»: si ese
+  commit se pierde, Nepantla no compila.
 - No se reporta ni se envía nada a Symphonia ni a otros proyectos. El resumen de observaciones está en Nepantla, en
   `docs/Observaciones-Symphonia.md`, y no se ha enviado.
 - El repositorio es público: ni datos personales, ni rutas de una máquina, ni archivos de música ajenos.
@@ -99,7 +101,7 @@ mira el código de salida.
 - **Que la prueba sirva.** Cambia un número o un signo del decodificador: alguna prueba tiene que fallar. En AMR se hizo con
   40 cambios al azar; se notaron 31 y los otros 9 eran equivalentes o de una unidad entre miles.
 - **Datos basura.** Cada formato tiene una prueba con archivos dañados al azar.
-- **Al cambiar algo que use Nepantla**, corre también la suite del motor (524 pruebas, 7 ignoradas).
+- **Al cambiar algo que use Nepantla**, corre también la suite del motor (541 pasan, 8 ignoradas).
 
 ### Lo medido
 
@@ -118,7 +120,10 @@ mira el código de salida.
 | Basura al azar | Más de 4 millones de tramas de AMR y 32 000 de DTS, sin `panic` |
 
 Velocidad en un servidor de 2,1 GHz con un hilo, aproximada: AC-3 5.1, 200 veces el tiempo real; E-AC-3 7.1, 110; Musepack,
-130; Speex, 430; AMR-WB, 240. En un teléfono no se ha medido.
+130; Speex, 430; AMR-WB, 240.
+
+En un teléfono (Motorola Edge 60 Fusion, 24 dic 2026), dentro del motor de Nepantla: DTS, 65 a 91; DTS-HD 7.1, 40; AC-3 5.1, 110;
+E-AC-3 7.1, 64; Musepack, 208 a 230; Speex, 280; AMR, 830. No se cortan, y Andrew dice que suenan bien.
 
 ### Volver a armar las comparaciones
 
@@ -151,12 +156,11 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 7. **Pruebas que faltan:** el detector de HE-AAC solo tiene tramas sintéticas en el repo (con archivos reales se probó en
     local); en 32 bits compila, y las pruebas no se han corrido.
 8. **Un solo ejemplo** (`examples/decode.rs`), y no abre contenedores.
-9. **`main` está vacía**, así que el `git = …` del README no le funciona a nadie más todavía.
 
 ### De Nepantla, relacionados
 
-- **HE-AAC en un teléfono:** solo se probó con un decodificador simulado. Es lo primero que hay que oír. Los MP4 con `program
-  config element` no abren (límite de Symphonia).
+- **HE-AAC:** en un teléfono suena bien con el decodificador de Android. Los MP4 con `program config element` no abren (límite de
+  Symphonia).
 - **Textos de licencia.** «Ver licencias» en Acerca de dice «Próximamente». BSD y Apache piden que su texto acompañe a la
   app, y la MPL, decir dónde está el código: hay que ponerlo antes de repartirla. Están en `LICENSES/`.
 - **MKA hechos con ffmpeg:** no salen el título, el álbum ni la carátula, y el artista aparece como artista del álbum. Ya
@@ -228,9 +232,9 @@ Ninguna está aprobada: hay que preguntar antes de empezarlas.
 
 1. **Que `mp4` entregue paquetes.** Resolvería AMR en 3GP, y quizá los HE-AAC que Symphonia no abre.
 2. **Etiquetas y carátula en `matroska`**, para arreglar los MKA de ffmpeg en Nepantla.
-3. **Publicar la 0.1.0:** merge a `main`, etiqueta y registro de cambios. Después, crates.io.
+3. **Publicar la 0.1.0:** con el PR a `main` unido, etiqueta y registro de cambios. Después, crates.io.
 4. **Más ejemplos:** sacar una pista de un MKA y decodificarla, y saltar a un punto.
 5. **Prueba con datos basura más larga en GitHub**, una vez por semana, y las pruebas en 32 bits.
-6. **Medir en un teléfono** cuánto tarda y cuánta batería gasta cada formato.
+6. **Medir en un teléfono** cuánta batería gasta cada formato. Cuánto tarda ya está medido (arriba).
 7. **Las extensiones de DTS** (96/24, ES, High Resolution, Express), solo si alguien tiene archivos así. Express está entero en la norma
    (apartado 9); para unir las bandas de 192 kHz, la norma no da el filtro.

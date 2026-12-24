@@ -3,6 +3,8 @@
 Audio decoders in pure Rust: no dependencies, no C and no `unsafe`. They were born for
 [Nepantla](https://github.com/AndrewSkarlet/Nepantla), a music player for Android, and any program can use them.
 
+This is a first version, 0.1.0, and its interface may change. Nepantla already uses it.
+
 *[Léelo en español](README.md)*
 
 | Format | What it decodes | Where it comes from |
