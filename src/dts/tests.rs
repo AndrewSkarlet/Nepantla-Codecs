@@ -60,18 +60,6 @@ fn core_frame(levels: &[i32; 32], predictor: Option<u32>, vector: Option<u32>, k
     w.data
 }
 
-/// Tables that are not the ones of DTS: only the first number is
-fn codebooks() -> Arc<Codebooks> {
-    let mut data = vec![0; Codebooks::SIZE];
-    data[..2].copy_from_slice(&9928i16.to_le_bytes());
-    // The vector 5 predicts with the last sample and half of the third one from the end
-    data[40..42].copy_from_slice(&8192i16.to_le_bytes());
-    data[44..46].copy_from_slice(&(-4096i16).to_le_bytes());
-    // And the vector 7 of the others goes from 0 to 31/16
-    (0..32).for_each(|i| data[32768 + 7 * 32 + i] = i as u8);
-    Arc::new(Codebooks::from_bytes(&data).unwrap())
-}
-
 fn near(a: &[f32], b: &[f32]) {
     assert_eq!(a.len(), b.len());
     let worst = a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
@@ -96,10 +84,7 @@ fn sound(state: &mut filter::SynthesisState, band: usize, samples: impl Iterator
 fn a_sub_band_can_be_predicted_from_its_last_samples() {
     let changes: [i32; 32] = std::array::from_fn(|i| [2, -1, 3, 0, -2, 1, -4, 2][i * 5 % 8]);
     let mut decoder = Decoder::new();
-    let frame = core_frame(&changes, Some(5), None, false);
-    assert!(matches!(decoder.decode(&frame), Err(Error::Unsupported(_))), "the tables are needed");
-    decoder.set_codebooks(codebooks());
-
+    let vector = super::core::prediction_vector(5);
     let step = tables::LOSSY_STEP[11] as f32 / (1 << 22) as f32;
     let (mut state, mut levels) = (filter::SynthesisState::default(), Vec::<f32>::new());
     // The second frame goes on from the samples of the first one, and the third one does not
@@ -111,7 +96,7 @@ fn a_sub_band_can_be_predicted_from_its_last_samples() {
         let from = levels.len();
         for change in changes {
             let last = |n: usize| levels.len().checked_sub(n).map_or(0.0, |i| levels[i]);
-            levels.push(change as f32 + last(1) - last(3) / 2.0);
+            levels.push(change as f32 + (0..4).map(|i| vector[i] * last(i + 1)).sum::<f32>());
         }
         near(&got, &sound(&mut state, 2, levels[from..].iter().map(|l| l * step)));
     }
@@ -119,25 +104,21 @@ fn a_sub_band_can_be_predicted_from_its_last_samples() {
 
 #[test]
 fn the_highest_sub_bands_are_vectors() {
-    let frame = core_frame(&[0; 32], None, Some(7), false);
     let mut decoder = Decoder::new();
-    assert!(decoder.decode(&frame).unwrap().samples().iter().all(|x| *x == 0.0), "without the table");
-    decoder.set_codebooks(codebooks());
-    decoder.reset();
-    let got = decoder.decode(&frame).unwrap().samples().to_vec();
+    let got = decoder.decode(&core_frame(&[0; 32], None, Some(7), false)).unwrap().samples().to_vec();
     // Each subframe starts the vector again
-    let samples = (0..32).map(|i| (i % 16) as f32 / 16.0);
-    near(&got, &sound(&mut filter::SynthesisState::default(), 4, samples));
+    let samples = || super::core::high_vector(7).take(16);
+    near(&got, &sound(&mut filter::SynthesisState::default(), 4, samples().chain(samples())));
 }
 
+/// The standard prints one number of them, the first one. The rest are the ones that were measured
 #[test]
-fn only_the_right_size_and_start_are_taken_as_tables() {
-    let mut data = vec![0; Codebooks::SIZE];
-    assert_eq!(Codebooks::from_bytes(&data), None);
-    data[..2].copy_from_slice(&9928i16.to_le_bytes());
-    assert!(Codebooks::from_bytes(&data).is_some());
-    data.push(0);
-    assert_eq!(Codebooks::from_bytes(&data), None);
+fn the_tables_that_were_measured_are_whole() {
+    assert_eq!(super::core::prediction_vector(0)[0], 9928.0 / 8192.0);
+    assert_eq!(crc16(super::core::VECTORS), 25520);
+    // All of the last ones can be read
+    assert!(super::core::prediction_vector(4095).iter().all(|x| x.abs() < 3.0));
+    assert_eq!(super::core::high_vector(1023).filter(|x| x.abs() < 6.0).count(), 32);
 }
 
 /// How a set of channels is written in the lossless part

@@ -10,7 +10,7 @@ programa.
 |---|---|---|
 | AC-3 (Dolby Digital) | Todo, de mono a 5.1 | ETSI TS 102 366 |
 | E-AC-3 (Dolby Digital Plus) | De mono a 7.1 y más, con acople, extensión espectral y transformada híbrida | ETSI TS 102 366, anexo E |
-| DTS | El núcleo, de mono a 5.1. **A casi todos los archivos reales les falta una tabla**: ver abajo | ETSI TS 102 114 |
+| DTS | El núcleo, de mono a 5.1 | ETSI TS 102 114 |
 | DTS-HD Master Audio | Sin pérdida, idéntico al original hasta 96 kHz, si no lleva núcleo DTS. Con núcleo, casi | ETSI TS 102 114, apartados 7 y 8 |
 | ADPCM | El de la IMA y el de Microsoft, en WAV, con saltos exactos | Microsoft, *Multimedia Data Standards Update* |
 | Musepack | Las versiones 7 y 8, con saltos y con la duración exacta | Pasado a Rust desde libmpcdec (BSD) |
@@ -82,11 +82,11 @@ cargo run --release --example decode -- cancion.ac3 cancion.wav
 
 ### DTS
 
-- **La tabla que falta.** La norma describe dos tablas y no las publica «por su tamaño» (D.10): la de los coeficientes de
-  predicción y la de los vectores de las frecuencias altas. De 21 archivos con núcleo hechos con codificadores de DTS,
-  **los 21** usan la primera. Sin ella, esas tramas dan `Error::Unsupported`. Esta biblioteca no las trae, porque no encontré una fuente cuyo
-  origen esté claro; quien las tenga se las da al decodificador con `set_codebooks`. Los archivos de codificadores libres, como
-  el de ffmpeg, normalmente no las necesitan.
+- **Las dos tablas de D.10.** La norma las describe y no las publica «por su tamaño»: la de los coeficientes de predicción y la
+  de los vectores de las frecuencias altas. Casi todos los archivos hechos con codificadores de DTS las usan. Las de esta
+  biblioteca están **medidas**: `tools/measure_dts.py` escribe archivos DTS con cada entrada, los pasa por ffmpeg como programa
+  aparte y saca los números de las muestras que devuelve, sin mirar su código. Salen enteros, iguales en tres bandas
+  distintas, y coincide el único que la norma da. Tarda unos segundos: puedes repetirlo.
 - **DTS-HD Master Audio.** `AudioBuffer::lossless_bits` dice si las muestras son exactamente las originales. Lo son cuando no
   hay núcleo. Cuando lo hay, la parte sin pérdida es la diferencia con *ese* núcleo calculado en enteros de una forma que la
   norma no explica: queda a unos 126 dB por debajo del máximo (68 dB en el LFE, que además usa un filtro que no está en la norma).
@@ -107,8 +107,8 @@ cargo run --release --example decode -- cancion.ac3 cancion.wav
 - Comparada con ffmpeg, usado solo como programa aparte, y con una decodificación de Nero. Sin el ruido aleatorio que pide
   la norma, AC-3 coincide con ffmpeg entre 90 y 140 dB por debajo del audio. `tools/compare.py` hace esa comparación con
   tus archivos.
-- El núcleo de DTS coincide con ffmpeg entre 100 y 126 dB por debajo del audio en los archivos de prueba. Con las tablas de D.10
-  puestas solo para comprobarlo, en los reales queda a unos 135 dB por debajo del máximo.
+- El núcleo de DTS coincide con ffmpeg entre 100 y 126 dB por debajo del audio en los archivos de prueba. En los reales
+  queda a unos 135 dB por debajo del máximo.
 - El acople mejorado de E-AC-3, la inversión de fase del acople y los deltas de asignación de bits siguen la norma, pero no
   encontré ningún archivo que los use para comprobarlos.
 

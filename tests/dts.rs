@@ -28,8 +28,13 @@ fn decode(data: &[u8]) -> (Vec<f32>, Channels) {
 fn it_gives_the_same_as_another_decoder() {
     use Channels as C;
     let surround = C::STEREO | C::FRONT_CENTER | C::LFE | C::SIDE_LEFT | C::SIDE_RIGHT;
-    let files =
-        [("51_754", 48_000, surround), ("stereo_44100", 44_100, C::STEREO), ("mono_256", 48_000, C::FRONT_CENTER)];
+    let files = [
+        ("51_754", 48_000, surround),
+        ("stereo_44100", 44_100, C::STEREO),
+        ("mono_256", 48_000, C::FRONT_CENTER),
+        // Most files made by DTS itself have prediction
+        ("prediction", 48_000, C::STEREO),
+    ];
     for (name, rate, channels) in files {
         let data = file(&format!("{name}.dts"));
         let h = FrameHeader::parse(&data).unwrap();
@@ -75,17 +80,6 @@ fn it_reads_the_four_ways_to_write_it() {
     }
     assert_eq!(Packing::detect(&[0; 100]), None);
     assert_eq!(Packing::detect(&data[..5]), None);
-}
-
-/// Most files made by DTS itself have prediction, and the standard does not have its table
-#[test]
-fn prediction_needs_the_tables_that_the_standard_leaves_out() {
-    let data = file("prediction.dts");
-    let mut decoder = Decoder::new();
-    let results: Vec<_> = Frames::new(&data).map(|f| decoder.decode(f).err()).collect();
-    assert_eq!(results.len(), 8);
-    assert!(results[1..].iter().any(|r| matches!(r, Some(Error::Unsupported(_)))));
-    assert!(results.iter().flatten().all(|e| matches!(e, Error::Unsupported(_))), "{results:?}");
 }
 
 /// The filter needs some of what goes before, so the first frame after a seek is not the same
@@ -143,7 +137,7 @@ fn it_survives_any_data() {
     };
     let mut decoder = Decoder::new();
     let (mut good, mut bad) = (0, 0);
-    for name in ["51_754.dts", "stereo_44100.dts", "mono_256.dts"] {
+    for name in ["51_754.dts", "stereo_44100.dts", "mono_256.dts", "prediction.dts"] {
         let data = file(name);
         let frames: Vec<&[u8]> = Frames::new(&data).collect();
         for round in 0..1500 {

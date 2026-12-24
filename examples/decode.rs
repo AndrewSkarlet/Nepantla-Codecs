@@ -3,25 +3,18 @@
 //! ```sh
 //! cargo run --release --example decode -- song.dts song.wav
 //! ```
-//!
-//! Most DTS files also need the two tables that the standard leaves out (see `dts::Codebooks`): they go in a file that
-//! is the third argument.
 
 use nepantla_codecs::{ac3, adpcm, amr, dts, musepack, speex, AudioBuffer, Channels, Result};
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
-    let [_, input, output, tables @ ..] = args.as_slice() else {
-        return Err("usage: decode INPUT OUTPUT.wav [DTS_TABLES]".into());
+    let [_, input, output] = args.as_slice() else {
+        return Err("usage: decode INPUT OUTPUT.wav".into());
     };
     let data = std::fs::read(input)?;
     let mut song = Song::default();
     if let Some(packing) = dts::Packing::detect(&data) {
         let mut decoder = dts::Decoder::new();
-        if let Some(tables) = tables.first() {
-            let tables = dts::Codebooks::from_bytes(&std::fs::read(tables)?).ok_or("those are not the tables")?;
-            decoder.set_codebooks(tables.into());
-        }
         for frame in dts::Frames::new(&packing.unpack(&data)) {
             song.add(decoder.decode(frame));
         }

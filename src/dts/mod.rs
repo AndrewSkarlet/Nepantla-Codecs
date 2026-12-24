@@ -7,9 +7,8 @@
 //! Written from ETSI TS 102 114 V1.6.1, and the comments point at its clauses. The other extensions are skipped (DTS-ES,
 //! DTS 96/24, DTS-HD High Resolution): what sounds is the core that goes with them.
 //!
-//! The standard leaves out two of its tables because they are too long, and so does this library: see [`Codebooks`].
-//! Without them, a frame that needs the first one gives [`Error::Unsupported`], and one that needs the second one
-//! loses the sub-bands coded with it. **Most files need them.**
+//! The standard describes two of its tables and does not print them. The ones here are measured, with a program that is in
+//! `tools/measure_dts.py` of the repository.
 //!
 //! ```no_run
 //! use nepantla_codecs::dts::{Decoder, Frames, Packing};
@@ -33,9 +32,6 @@ mod tables;
 mod tests;
 mod xll;
 
-use std::sync::Arc;
-
-pub use self::core::Codebooks;
 use self::core::CoreDecoder;
 use self::extension::Lossless;
 use crate::{AudioBuffer, Channels, Error, Result};
@@ -128,11 +124,6 @@ impl Decoder {
     pub fn reset(&mut self) {
         self.core.reset();
         self.lossless = LosslessData::default();
-    }
-
-    /// Gives it the two tables that the standard leaves out. See [`Codebooks`]
-    pub fn set_codebooks(&mut self, codebooks: Arc<Codebooks>) {
-        self.core.codebooks = Some(codebooks);
     }
 
     /// Decodes a frame, as in the standard (see [`Packing`]), with its extension if it has one.

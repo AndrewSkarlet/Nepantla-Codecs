@@ -4,51 +4,26 @@
 
 //! A frame of the core: its subframes, from the bits to the samples of each channel (5.4.3 to 5.6)
 
-use std::sync::Arc;
-
 use super::filter::{Lfe, Synthesis, SynthesisState};
 use super::header::FrameHeader;
 use super::tables::*;
 use crate::bits::BitReader;
 use crate::{Error, Result};
 
-/// The two tables that D.10 of the standard describes, and leaves out because of their size.
-///
-/// Almost every file that DTS itself made needs the first one, so without them [`Decoder`](super::Decoder) can only
-/// play some. This library does not have them; whoever has them can give them with
-/// [`Decoder::set_codebooks`](super::Decoder::set_codebooks).
-#[derive(Clone, PartialEq, Eq)]
-pub struct Codebooks {
-    /// D.10.1: 4 coefficients for each of 4096 vectors, in 2^-13
-    prediction: Vec<[i16; 4]>,
-    /// D.10.2: 32 samples for each of 1024 vectors, in 2^-4
-    high_bands: Vec<[i8; 32]>,
+/// The two tables that D.10 of the standard describes and does not print, "due to its extensive size". They are measured:
+/// `tools/measure_dts.py` says how, and makes this file again
+pub(super) static VECTORS: &[u8; PREDICTION_BYTES + 1024 * 32] = include_bytes!("vectors.bin");
+const PREDICTION_BYTES: usize = 4096 * 4 * 2;
+
+/// D.10.1: four coefficients for each of 4096 vectors, in 2^-13
+pub(super) fn prediction_vector(index: u32) -> [f32; 4] {
+    let vector = &VECTORS[index as usize * 8..][..8];
+    std::array::from_fn(|i| i16::from_le_bytes([vector[2 * i], vector[2 * i + 1]]) as f32 / (1 << 13) as f32)
 }
 
-impl Codebooks {
-    /// How many bytes [`from_bytes`](Self::from_bytes) needs
-    pub const SIZE: usize = 4096 * 4 * 2 + 1024 * 32;
-
-    /// First the table of D.10.1, in 16 bits with the low byte first, and then the one of D.10.2, in 8 bits. `None`
-    /// if there are not exactly [`SIZE`](Self::SIZE) bytes, or if it does not start with the only number of them that
-    /// the standard gives, 9928
-    pub fn from_bytes(data: &[u8]) -> Option<Self> {
-        if data.len() != Self::SIZE || !data.starts_with(&9928i16.to_le_bytes()) {
-            return None;
-        }
-        let (first, second) = data.split_at(4096 * 4 * 2);
-        let vector = |v: &[u8]| std::array::from_fn(|i| i16::from_le_bytes([v[2 * i], v[2 * i + 1]]));
-        Some(Self {
-            prediction: first.chunks_exact(8).map(vector).collect(),
-            high_bands: second.chunks_exact(32).map(|v| std::array::from_fn(|i| v[i] as i8)).collect(),
-        })
-    }
-}
-
-impl std::fmt::Debug for Codebooks {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Codebooks")
-    }
+/// D.10.2: 32 samples for each of 1024 vectors, in 2^-4
+pub(super) fn high_vector(index: u32) -> impl Iterator<Item = f32> {
+    VECTORS[PREDICTION_BYTES + index as usize * 32..][..32].iter().map(|x| *x as i8 as f32 / 16.0)
 }
 
 /// The most channels of the core, without the LFE
@@ -105,7 +80,6 @@ impl Default for Channel {
 }
 
 pub(super) struct CoreDecoder {
-    pub codebooks: Option<Arc<Codebooks>>,
     synthesis: Synthesis,
     channels: [Channel; FULL],
     lfe: Lfe,
@@ -118,7 +92,6 @@ pub(super) struct CoreDecoder {
 impl CoreDecoder {
     pub fn new() -> Self {
         Self {
-            codebooks: None,
             synthesis: Synthesis::new(),
             channels: Default::default(),
             lfe: Lfe::default(),
@@ -242,16 +215,12 @@ impl CoreDecoder {
         let gain = self.side_information(h, b, parts, range)?;
         let channels = &mut self.channels[..count];
 
-        // Table 5-29. Without the table of the vectors, the highest sub-bands are silent
+        // Table 5-29
         for c in channels.iter_mut() {
             c.bands = [[0.0; 32]; 32];
             for band in c.coding.vectors_from..c.coding.active {
-                let index = b.read(10)? as usize;
-                if let Some(books) = &self.codebooks {
-                    let scale = c.scales[band][0] / 16.0;
-                    for (x, v) in c.bands[band][..8 * parts].iter_mut().zip(books.high_bands[index]) {
-                        *x = v as f32 * scale;
-                    }
+                for (x, v) in c.bands[band][..8 * parts].iter_mut().zip(high_vector(b.read(10)?)) {
+                    *x = v * c.scales[band][0];
                 }
             }
         }
@@ -292,10 +261,7 @@ impl CoreDecoder {
         }
         for c in channels.iter_mut() {
             for band in (0..32).filter(|band| c.predicted[*band]) {
-                let books = self.codebooks.as_ref();
-                let books = books.ok_or(Error::Unsupported("DTS with prediction, without the tables of D.10"))?;
-                let vector = books.prediction[b.read(12)? as usize];
-                c.prediction[band] = vector.map(|x| x as f32 / (1 << 13) as f32);
+                c.prediction[band] = prediction_vector(b.read(12)?);
             }
         }
         for c in channels.iter_mut() {
