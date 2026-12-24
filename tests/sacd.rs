@@ -264,7 +264,9 @@ fn it_goes_on_after_what_is_damaged() {
         damaged[start + 700 * SECTOR..start + 703 * SECTOR].fill(0xff);
         let mut reader = Reader::open(Cursor::new(&damaged[..])).unwrap();
         let (numbers, _) = read(&mut reader, &mixes[0]);
-        assert!((594..600).contains(&numbers.len()), "{coding:?}: {}", numbers.len());
+        // Three sectors are in one plain frame, and in some of the others, which end where the next one starts
+        let expected = if coding == Coding::Dsd { 599..600 } else { 594..599 };
+        assert!(expected.contains(&numbers.len()), "{coding:?}: {}", numbers.len());
         assert!(numbers.windows(2).all(|w| w[0] < w[1]) && numbers.ends_with(&[598, 599]));
         reader.seek(500).unwrap();
         assert_eq!(reader.next_frame().unwrap().unwrap().number, 500);

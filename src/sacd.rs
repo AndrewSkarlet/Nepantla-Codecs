@@ -352,6 +352,10 @@ impl<R: Read + Seek> Reader<R> {
                 }
             }
             self.packets.next();
+            // It is known how long a plain one is, so what goes after it does not matter
+            if whole.is_some_and(|whole| whole == self.frame.len()) {
+                break;
+            }
         }
         let Some(number) = found else { return Ok(None) };
         self.position = number + 1;
