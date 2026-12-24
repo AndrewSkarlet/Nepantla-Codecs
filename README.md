@@ -30,7 +30,7 @@ Y lo que hace falta de algunos contenedores y formatos que ya decodifican otros:
 | `ogg` | Dónde termina la última página entera de un Ogg cortado |
 | `pcm` | Dónde están las muestras de un AIFF o un CAF, también si está cortado |
 | `sacd` | La imagen de un Super Audio CD (`.iso`): el disco, sus áreas, las pistas con sus títulos, y las tramas de su audio con saltos exactos. No decodifica DST: eso va en `dst` |
-| `dst` | DST, la compresión sin pérdida del Super Audio CD: de una trama salen sus bits de DSD, no `f32`. **Sin terminar**: faltan los filtros y tablas comprimidos y los segmentos |
+| `dst` | DST, la compresión sin pérdida del Super Audio CD: de una trama salen sus bits de DSD, no `f32`. **Sin terminar**: faltan los segmentos y las tablas de una sola entrada, y no se ha probado con un disco comercial |
 
 ## Usarla
 
@@ -97,7 +97,7 @@ cargo run --release --example decode -- cancion.ac3 cancion.wav
 - **De dónde sale.** No hay una norma pública de cómo se escriben estos discos. `sacd` se dedujo mirando los datos de dos: uno
   con todo en DST, y otro muy corto con el estéreo sin comprimir. Lo que esos dos no tenían, no se sabe: dímelo si un disco tuyo no abre.
 - **DST.** Muchos discos vienen comprimidos así, sobre todo los que además traen multicanal. `Area::coding` lo dice, y las tramas se dan tal cual.
-  `dst::Decoder` las decodifica si sus filtros y tablas van sin comprimir y no tienen segmentos; las demás dan `Error::Unsupported`. En 85 tramas
+  `dst::Decoder` las decodifica si no tienen segmentos ni tablas de una sola entrada; las demás dan `Error::Unsupported`. En 85 tramas
   de dos archivos, de 2 y 5 canales, sale lo mismo que en ffmpeg.
 - **Bloques.** De 2048 bytes, o de 2064, según el programa que hizo la copia.
 - **Textos.** Se leen los de Europa occidental. Los demás (japonés, chino, coreano) se dan como vienen en `Text::bytes`, con el número que les pone el disco.

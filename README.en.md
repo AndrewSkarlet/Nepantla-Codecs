@@ -29,7 +29,7 @@ And what is needed of some containers and formats that others already decode:
 | `ogg` | Where the last whole page of an Ogg that is cut short ends |
 | `pcm` | Where the samples of an AIFF or a CAF are, also if it is cut short |
 | `sacd` | The image of a Super Audio CD (`.iso`): the disc, its areas, the tracks with their titles, and the frames of its audio with exact seeks. It does not decode DST: that is in `dst` |
-| `dst` | DST, the lossless compression of the Super Audio CD: what comes out of a frame is its DSD bits, not `f32`. **Not finished**: compressed filters and tables, and segments, are missing |
+| `dst` | DST, the lossless compression of the Super Audio CD: what comes out of a frame is its DSD bits, not `f32`. **Not finished**: segments and tables of a single entry are missing, and it has not been tried with a commercial disc |
 
 ## Using it
 
@@ -104,7 +104,7 @@ cargo run --release --example decode -- song.ac3 song.wav
 - **Where it comes from.** There is no public standard of how these discs are written. `sacd` was worked out from the data of two: one
   all in DST, and a very short one with the stereo not compressed. What those two did not have is not known: tell me if a disc of yours does not open.
 - **DST.** Many discs are compressed like this, above all the ones that also have multichannel. `Area::coding` says so, and the frames are given as they are.
-  `dst::Decoder` decodes them if their filters and tables are not compressed and they have no segments; the others give `Error::Unsupported`. In 85 frames
+  `dst::Decoder` decodes them if they have no segments and no tables of a single entry; the others give `Error::Unsupported`. In 85 frames
   of two files, with 2 and 5 channels, the result is the same as in ffmpeg.
 - **Sectors.** Of 2048 bytes, or of 2064, depending on the program that made the copy.
 - **Texts.** Those of Western Europe are read. The others (Japanese, Chinese, Korean) are given as they come in `Text::bytes`, with the number that the disc gives them.

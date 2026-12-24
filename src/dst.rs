@@ -4,12 +4,12 @@
 
 //! DST (Direct Stream Transfer), the compression without loss of the Super Audio CD: one-bit audio goes in and comes out.
 //!
-//! **Not finished.** The frames with segments, with their filters or their tables compressed, or with a table of only one
-//! entry give [`Error::Unsupported`]. Discs may use them.
+//! **Not finished.** The frames with segments, or with a table of only one entry, give [`Error::Unsupported`].
 //!
 //! The standard is ISO/IEC 14496-3, subpart 10, and this was not written with it at hand. The sources are the notes of
 //! someone who read it, the patent US 6,348,879 (expired), which describes the head of a frame, and the frames of two files.
-//! What is marked as measured comes from those frames: it is what makes all of them decode to the right bits.
+//! What is marked as measured comes from those frames, or from others made for it and decoded with ffmpeg: of all that was
+//! tried, it is the only one that gives the right bits.
 //!
 //! ```no_run
 //! use nepantla_codecs::dst::Decoder;
@@ -31,6 +31,11 @@ const LONGEST_FILTER: usize = 128;
 
 /// The bits before the first one of a frame, with the latest in the lowest place: 0, 1, 0, 1... Measured
 const BEFORE: u128 = u128::MAX / 3 * 2;
+
+/// How the values of a filter are predicted from the ones before, the latest first, in 1/8 and with the opposite sign. The
+/// notes have the numbers, and that they are these for each form is measured
+const FILTER_FORMS: [&[i32]; 3] = [&[-8], &[-16, 8], &[-9, -5, 6]];
+const TABLE_FORMS: [&[i32]; 3] = [&[-8], &[-16, 8], &[-24, 24, -8]];
 
 /// The size of the interval at the start of a frame. Measured, like all the arithmetic decoder
 const WHOLE: u32 = 4095;
@@ -72,7 +77,7 @@ impl Decoder {
         // One bit that is not audio, and its value is not used. Its probability is in the first coefficient: the seven lowest
         // bits, in the opposite order. Measured with five different coefficients
         let first = head.filters[0].first;
-        coded.decode(((first & 0x7f) as u32).reverse_bits() >> 25).map(drop)?;
+        coded.decode((((first & 0x7f) as u32).reverse_bits() >> 25) + 1)?;
 
         let mut past = vec![BEFORE; self.channels];
         for (i, bytes) in self.output.chunks_exact_mut(self.channels).enumerate() {
@@ -82,7 +87,7 @@ impl Decoder {
                     let filter = &head.filters[head.filter_of[channel]];
                     let sum = filter.predict(*past);
                     let failure = if head.half[channel] && sample < filter.order {
-                        127
+                        128
                     } else {
                         let table = &head.tables[head.table_of[channel]];
                         table[(sum.unsigned_abs() as usize >> 3).min(table.len() - 1)]
@@ -100,7 +105,7 @@ impl Decoder {
 /// What a frame says before its audio
 struct Head {
     filters: Vec<Filter>,
-    /// Probabilities that a prediction fails, in 1/256 and less one
+    /// Probabilities that a prediction fails, in 1/256
     tables: Vec<Vec<u32>>,
     /// Which one each channel uses
     filter_of: Vec<usize>,
@@ -168,10 +173,42 @@ fn table(bits: &mut BitReader) -> Result<Vec<u32>> {
         // The notes say that nothing else is written and that it is 128, and ffmpeg reads it like any other
         return Err(Error::Unsupported("DST with a table of one entry"));
     }
-    if bits.flag()? {
-        return Err(Error::Unsupported("DST with compressed tables"));
+    let table = values(bits, length as usize, TABLE_FORMS, |bits| Ok(bits.read(7)? as i32 + 1))?;
+    if table.iter().any(|x| !(1..=128).contains(x)) {
+        return Err(Error::Invalid("a DST probability is out of range"));
     }
-    (0..length).map(|_| bits.read(7)).collect()
+    Ok(table.into_iter().map(|x| x as u32).collect())
+}
+
+/// The numbers of a filter or of a table, which can be compressed. How they are is measured
+fn values(
+    bits: &mut BitReader,
+    length: usize,
+    forms: [&[i32]; 3],
+    direct: impl Fn(&mut BitReader) -> Result<i32>,
+) -> Result<Vec<i32>> {
+    if !bits.flag()? {
+        return (0..length).map(|_| direct(bits)).collect();
+    }
+    let form = forms.get(bits.read(2)? as usize).ok_or(Error::Unsupported("DST with an unknown prediction"))?;
+    if length < form.len() {
+        return Err(Error::Invalid("a DST filter or table is shorter than its prediction"));
+    }
+    let mut all = (0..form.len()).map(|_| direct(bits)).collect::<Result<Vec<_>>>()?;
+    let step = bits.read(3)?;
+    while all.len() < length {
+        let sum: i32 = form.iter().zip(all.iter().rev()).map(|(a, b)| a * b).sum();
+        // A Rice code, and its sign if it is not zero
+        let high = bits.zeros()?;
+        let size = (high.min(1 << 10) << step | bits.read(step)?) as i32;
+        let difference = if size != 0 && bits.flag()? { -size } else { size };
+        let value = difference - ((sum + 4) >> 3);
+        if !(-256..256).contains(&value) {
+            return Err(Error::Invalid("a DST filter or table is out of range"));
+        }
+        all.push(value);
+    }
+    Ok(all)
 }
 
 struct Filter {
@@ -184,13 +221,8 @@ struct Filter {
 impl Filter {
     fn read(bits: &mut BitReader) -> Result<Self> {
         let order = bits.read(7)? as usize + 1;
-        if bits.flag()? {
-            return Err(Error::Unsupported("DST with compressed filters"));
-        }
         let mut coefficients = [0; LONGEST_FILTER];
-        for x in &mut coefficients[..order] {
-            *x = bits.signed(9)?;
-        }
+        coefficients[..order].copy_from_slice(&values(bits, order, FILTER_FORMS, |bits| bits.signed(9))?);
         let mut sums = vec![[0; 256]; order.div_ceil(8)];
         for (sums, eight) in sums.iter_mut().zip(coefficients.chunks_exact(8)) {
             // A 0 is -1 and a 1 is +1
@@ -234,11 +266,11 @@ impl<'a> Arithmetic<'a> {
         word >> (32 - n)
     }
 
-    /// Whether a prediction failed, which has a probability of `failure` + 1 in 256
+    /// Whether a prediction failed, which has a probability of `failure` in 256
     fn decode(&mut self, failure: u32) -> Result<bool> {
         // Only the four highest bits of the size count, and they are rounded only if that makes them odd
         let four = self.size >> 8 | self.size >> 7 & 1;
-        let failure = four * (failure + 1);
+        let failure = four * failure;
         let success = self.size - failure;
         let failed = self.code >= success;
         if failed {
@@ -325,7 +357,30 @@ mod tests {
         audio: &'a [u8],
     }
 
-    fn encode(filters: &[&[i32]], tables: &[&[u32]], channels: &[Channel]) -> Vec<u8> {
+    /// The numbers of a filter or of a table with one of the forms, or without any, and the step of the Rice code
+    type Coded<'a> = (&'a [i32], Option<(usize, u32)>);
+
+    fn put_values(bits: &mut BitWriter, (all, how): Coded, forms: [&[i32]; 3], direct: impl Fn(&mut BitWriter, i32)) {
+        bits.put(how.is_some() as u32, 1);
+        let Some((form, step)) = how else { return all.iter().for_each(|&x| direct(bits, x)) };
+        bits.put(form as u32, 2);
+        let form = forms[form];
+        all[..form.len()].iter().for_each(|&x| direct(bits, x));
+        bits.put(step, 3);
+        for i in form.len()..all.len() {
+            let sum: i32 = (0..form.len()).map(|k| form[k] * all[i - 1 - k]).sum();
+            let difference = all[i] + (sum + 4).div_euclid(8);
+            let size = difference.unsigned_abs();
+            (0..size >> step).for_each(|_| bits.put(0, 1));
+            bits.put(1, 1);
+            bits.put(size % (1 << step), step);
+            if size > 0 {
+                bits.put((difference < 0) as u32, 1);
+            }
+        }
+    }
+
+    fn encode(filters: &[Coded], tables: &[Coded], channels: &[Channel]) -> Vec<u8> {
         let mut bits = BitWriter::default();
         // Compressed, with one segment for all
         bits.put(0b1111, 4);
@@ -340,31 +395,29 @@ mod tests {
             }
         }
         channels.iter().for_each(|x| bits.put(x.half as u32, 1));
-        for filter in filters {
-            bits.put(filter.len() as u32 - 1, 7);
-            bits.put(0, 1);
-            filter.iter().for_each(|&x| bits.put_signed(x, 9));
+        for &filter in filters {
+            bits.put(filter.0.len() as u32 - 1, 7);
+            put_values(&mut bits, filter, FILTER_FORMS, |bits, x| bits.put_signed(x, 9));
         }
-        for table in tables {
-            bits.put(table.len() as u32 - 1, 6);
-            bits.put(0, 1);
-            table.iter().for_each(|x| bits.put(x - 1, 7));
+        for &table in tables {
+            bits.put(table.0.len() as u32 - 1, 6);
+            put_values(&mut bits, table, TABLE_FORMS, |bits, x| bits.put(x as u32 - 1, 7));
         }
 
         let mut coder = Encoder { done: vec![false], low: 0, size: 4095 };
-        let first = (0..7).map(|i| (filters[0][0] as u32 >> i & 1) << (6 - i)).sum::<u32>();
+        let first = (0..7).map(|i| (filters[0].0[0] as u32 >> i & 1) << (6 - i)).sum::<u32>();
         coder.encode(false, first + 1);
         let bit = |channel: &Channel, n: usize| channel.audio[n / 8] >> (7 - n % 8) & 1 == 1;
         for n in 0..FRAME * 8 {
             for channel in channels {
-                let filter = filters[channel.filter];
+                let filter = filters[channel.filter].0;
                 let past = |k: usize| if n > k { bit(channel, n - 1 - k) } else { (k - n) % 2 == 1 };
                 let sum: i32 = filter.iter().enumerate().map(|(k, x)| if past(k) { *x } else { -x }).sum();
-                let table = tables[channel.table];
+                let table = tables[channel.table].0;
                 let failure = if channel.half && n < filter.len() {
                     128
                 } else {
-                    table[(sum.unsigned_abs() as usize / 8).min(table.len() - 1)]
+                    table[(sum.unsigned_abs() as usize / 8).min(table.len() - 1)] as u32
                 };
                 coder.encode((sum >= 0) != bit(channel, n), failure);
             }
@@ -375,7 +428,7 @@ mod tests {
     }
 
     /// Probabilities that go down in a straight line
-    fn line(from: u32, length: u32) -> Vec<u32> {
+    fn line(from: i32, length: i32) -> Vec<i32> {
         (0..length).map(|i| (from * (length - i) / length).max(1)).collect()
     }
 
@@ -390,7 +443,11 @@ mod tests {
             channel(1, 2, true, &b),
             channel(1, 1, false, &b),
         ];
-        let frame = encode(&[&LONG, &SHORT], &[&line(120, 40), &line(100, 64), &line(90, 5)], &channels);
+        let frame = encode(
+            &[(&LONG, Some((2, 4))), (&SHORT, None)],
+            &[(&line(120, 40), None), (&line(100, 64), Some((2, 1))), (&line(90, 5), Some((1, 3)))],
+            &channels,
+        );
         (frame, interleave(&channels.map(|x| x.audio)))
     }
 
@@ -406,7 +463,20 @@ mod tests {
             assert!(decoder.decode(&coded).unwrap() == audio);
         }
         // The frame that ffmpeg decoded the same, in case the encoder above is wrong in the same way as the decoder
-        assert_eq!((coded.len(), sum(&coded)), (15161, 6_757_232_104_412_205_070));
+        assert_eq!((coded.len(), sum(&coded)), (15127, 12_248_385_421_160_085_151));
+    }
+
+    #[test]
+    fn all_the_forms() {
+        let audio = tone(1601, 9_000);
+        let table = line(120, 17);
+        let mut decoder = Decoder::new(1, FRAME);
+        let hows = (0..24).map(|i| Some((i / 8, i as u32 % 8))).chain([None]);
+        for how in hows {
+            let channel = Channel { filter: 0, table: 0, half: true, audio: &audio };
+            let coded = encode(&[(&SHORT, how)], &[(&table, how)], &[channel]);
+            assert!(decoder.decode(&coded).unwrap() == audio, "{how:?}");
+        }
     }
 
     #[test]
@@ -432,8 +502,7 @@ mod tests {
         check(&[(0b1110, 4)], "DST with segments");
         // One segment, one map, and a filter with one coefficient
         let (head, filter) = ((0b111_1110, 7), [(0, 8), (200, 9)]);
-        check(&[head, (1, 8)], "DST with compressed filters");
-        check(&[head, filter[0], filter[1], (1, 6), (1, 1)], "DST with compressed tables");
+        check(&[head, (1, 8), (3, 2)], "DST with an unknown prediction");
         check(&[head, filter[0], filter[1], (0, 6)], "DST with a table of one entry");
     }
 
