@@ -55,6 +55,8 @@ pub mod musepack;
 pub mod ogg;
 #[cfg(feature = "pcm")]
 pub mod pcm;
+#[cfg(feature = "sacd")]
+pub mod sacd;
 #[cfg(feature = "speex")]
 pub mod speex;
 

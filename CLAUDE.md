@@ -66,9 +66,10 @@ borra, y un fallo que enseñe algo se anota.
 | `mp4` (lista de edición) | — | Sí |
 | `pcm` (AIFF y CAF) | — | Sí, solo si están cortados |
 | `ogg` (última página entera) | — | Sí, solo si están cortados |
+| `sacd` (ISO de Super Audio CD, sin decodificar DST) | Deducido de dos discos | Sí: como una sola canción, si no trae DST |
 | `aac` (detecta HE-AAC; no decodifica) | — | Sí. El HE-AAC lo decodifica Android |
 
-Los seis últimos y `adpcm` reemplazan los 13 parches de Symphonia: Nepantla usa ya la 0.6.1 publicada, sin fork. Nepantla
+`matroska`, `mpeg`, `mp4`, `pcm`, `ogg`, `aac` y `adpcm` reemplazan los 13 parches de Symphonia: Nepantla usa ya la 0.6.1 publicada, sin fork. Nepantla
 fija esta librería por hash en `motor/Cargo.toml` y la usa desde `motor/src/codecs.rs` y `motor/src/contenedores.rs`.
 
 ## Cómo se prueba
@@ -81,7 +82,7 @@ export RUSTFLAGS='-D warnings' RUSTDOCFLAGS='-D warnings'
 cargo +1.100 fmt --check
 cargo +1.100 test
 cargo +1.100 clippy --all-targets
-for f in aac ac3 adpcm amr dts matroska mp4 mpeg musepack ogg pcm speex; do
+for f in aac ac3 adpcm amr dts matroska mp4 mpeg musepack ogg pcm sacd speex; do
   cargo +1.100 clippy --all-targets --no-default-features --features $f
 done
 cargo +1.100 doc --no-deps
@@ -162,8 +163,7 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
   pasaba antes.
 - **DST:** hace falta una copia legítima de la norma (ISO/IEC 14496-3, parte 10). Andrew la busca en una biblioteca. Los detalles, en
   `docs/ESTADO-codecs.md` de Nepantla. Ojo: `dst-decoder` y `sacd-rs` dicen Apache 2.0, pero vienen de `sacd-ripper`.
-- **ISO de SACD:** su estructura ya se dedujo de un disco (en ese mismo documento). *Espera el OK de Andrew.* Sin DST solo sonaría
-  el estéreo sin comprimir.
+- **ISO de SACD:** `sacd` ya la lee. Falta DST, y ver discos con títulos en japonés, con multicanal sin comprimir y de 4 u 8 GB enteros.
 - **WMA:** no es viable sin FFmpeg, porque no hay norma pública.
 - **Pistas virtuales** (`.cue` e índice de la ISO): bloque final, cuando la interfaz esté en `main`.
 - **Licencia de Nepantla:** sin escoger. libsoxr es LGPL 2.1 y pone condiciones al repartir la app.
@@ -212,8 +212,10 @@ Para que quien siga pueda decir con certeza de dónde salió todo:
   con cada entrada, los pasa por ffmpeg como programa aparte y saca los números del sonido. No se abrió su código. Salieron
   idénticas a las de `oxideav-dts` (MIT), que solo se usaron para comparar, en local; de ese crate se leyeron su README y el
   inicio de su archivo de tablas. `dcadec` y las tablas de FFmpeg son LGPL: se propuso portarlas y se descartó.
-- **SACD:** la única especificación encontrada está marcada «Confidencial» por Philips. Se vieron su portada y algunos
-  resultados de búsqueda, y se descartó: no usarla.
+- **`sacd`:** deducido de los datos de dos discos (24 dic 2026): el de Andrew, en DST, y `sacd.iso` de la colección de FFmpeg, con el
+  estéreo sin comprimir. Antes se habían visto la cabecera de `sacddec.c` de FFmpeg (LGPL), con su comentario general, y unas 40 líneas
+  sueltas de `sacd-rs` (nombres de las marcas y tamaños de bloque). Ningún algoritmo. La única especificación encontrada está
+  marcada «Confidencial» por Philips: se vieron su portada y algunos resultados de búsqueda, y se descartó. No usarla.
 - Quien escribió esto es un modelo de IA, y no puede asegurar que en su entrenamiento no hubiera código parecido.
 
 **Patentes** (de foros y noticias; no es consejo legal): AC-3, vencidas en 2017; E-AC-3, parece que en enero de 2026; el

@@ -12,7 +12,7 @@ categories = ["multimedia::audio", "multimedia::encoding"]
 exclude = ["/tools", "/.github"]
 
 [features]
-default = ["aac", "ac3", "adpcm", "amr", "dts", "matroska", "mp4", "mpeg", "musepack", "ogg", "pcm", "speex"]
+default = ["aac", "ac3", "adpcm", "amr", "dts", "matroska", "mp4", "mpeg", "musepack", "ogg", "pcm", "sacd", "speex"]
 # Whether AAC is in fact HE-AAC, without decoding it
 aac = []
 # AC-3 (Dolby Digital) and E-AC-3 (Dolby Digital Plus)
@@ -35,6 +35,8 @@ musepack = []
 ogg = []
 # Where the samples of an AIFF or a CAF are, also if it is cut short
 pcm = []
+# The image of a Super Audio CD: its index and its frames, without decoding DST
+sacd = []
 # Speex. Under the 3-clause BSD licence of the library it comes from
 speex = ["ogg"]
 
@@ -77,6 +79,10 @@ required-features = ["musepack"]
 [[test]]
 name = "pcm"
 required-features = ["pcm"]
+
+[[test]]
+name = "sacd"
+required-features = ["sacd"]
 
 [[test]]
 name = "speex"
