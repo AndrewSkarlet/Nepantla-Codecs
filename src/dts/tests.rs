@@ -516,6 +516,41 @@ fn lossless_data_can_come_before_it_is_needed() {
     assert_eq!(decoder.decode(&substream(&stream[3..], None)).map(|a| a.frames()), Ok(0));
 }
 
+/// Without a core, there is nothing to hear until the lossless part starts: that time is in silence
+#[test]
+fn a_reader_gives_the_lossless_part_in_its_place() {
+    let (count, length) = (40, SEGMENTS * SEGMENT);
+    let pcm = signal(2, 24);
+    let quiet: Pcm = pcm.iter().map(|c| c.iter().map(|x| x >> 6).collect()).collect();
+    // Of two sizes, and each one says that it sounds with the next one
+    let frames: Vec<Vec<u8>> = [&pcm, &quiet]
+        .map(|pcm| pack_lossless(&[(SetKind { fixed: 2, ..stereo() }, pcm.clone())], Coding::Rice, 24))
+        .into_iter()
+        .cycle()
+        .take(count)
+        .collect();
+    let file: Vec<u8> = frames.iter().flat_map(|f| substream(f, Some((0, 1)))).collect();
+    let mut reader = Reader::open(std::io::Cursor::new(&file)).unwrap();
+    assert!(reader.is_lossless() && reader.lossless_bits() == Some(24));
+    assert_eq!((reader.frames(), reader.channels()), ((count * length) as u64, Channels::STEREO));
+
+    let mut all = Vec::new();
+    while let Some(audio) = reader.next_frame().unwrap() {
+        all.extend_from_slice(audio.samples());
+    }
+    assert_eq!(all.len(), 2 * count * length);
+    for (i, unit) in all.chunks(2 * length).enumerate() {
+        let expected = [&pcm, &quiet][(i + 1) % 2];
+        let right = |(n, x): (usize, &f32)| *x == expected[n % 2][n / 2] as f32 / (1 << 23) as f32;
+        assert!(if i == 0 { unit.iter().all(|x| *x == 0.0) } else { unit.iter().enumerate().all(right) }, "{i}");
+    }
+    for to in [0, 5, length * 7 + 3, length * 39] {
+        reader.seek(to as u64).unwrap();
+        let audio = reader.next_frame().unwrap().unwrap();
+        assert_eq!(audio.samples(), &all[2 * to..][..audio.samples().len()], "from {to}");
+    }
+}
+
 #[test]
 fn damaged_lossless_data_is_an_error_and_never_a_panic() {
     let pcm = signal(4, 24);

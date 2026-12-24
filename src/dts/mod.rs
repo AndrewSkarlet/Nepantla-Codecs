@@ -10,15 +10,16 @@
 //! The standard describes two of its tables and does not print them. The ones here are measured, with a program that is in
 //! `tools/measure_dts.py` of the repository.
 //!
-//! ```no_run
-//! use nepantla_codecs::dts::{Decoder, Frames, Packing};
+//! A [`Reader`] is for files (`.dts`, `.dtshd` and the WAV of a CD with DTS), and a [`Decoder`] for the packets of other
+//! containers, like Matroska.
 //!
-//! let data = std::fs::read("song.dts")?;
-//! let packing = Packing::detect(&data).ok_or("that is not DTS")?;
-//! let mut decoder = Decoder::new();
-//! for frame in Frames::new(&packing.unpack(&data)) {
-//!     let audio = decoder.decode(frame)?;
-//!     println!("{} Hz, {:?}, lossless: {}", audio.sample_rate(), audio.channels(), audio.lossless_bits().is_some());
+//! ```no_run
+//! use nepantla_codecs::dts::Reader;
+//!
+//! let mut reader = Reader::open(std::fs::File::open("song.dts")?)?;
+//! println!("{} Hz, {:?}, lossless: {}", reader.sample_rate(), reader.channels(), reader.is_lossless());
+//! while let Some(audio) = reader.next_frame()? {
+//!     println!("{} frames", audio.frames());
 //! }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -27,6 +28,7 @@ mod core;
 mod extension;
 mod filter;
 mod header;
+mod reader;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -36,6 +38,7 @@ use self::core::CoreDecoder;
 use self::extension::Lossless;
 use crate::{AudioBuffer, Channels, Error, Result};
 pub use header::{FrameHeader, Packing};
+pub use reader::{is_dts, Reader};
 
 /// How to decode
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,6 +61,8 @@ pub struct Decoder {
     options: Options,
     core: CoreDecoder,
     lossless: LosslessData,
+    /// The last frame was the lossless part
+    is_lossless: bool,
     out: AudioBuffer,
 }
 
@@ -117,7 +122,7 @@ impl Decoder {
     /// A decoder with other options
     pub fn with_options(options: Options) -> Self {
         let (core, lossless) = (CoreDecoder::new(), LosslessData::default());
-        Self { options, core, lossless, out: AudioBuffer::default() }
+        Self { options, core, lossless, is_lossless: false, out: AudioBuffer::default() }
     }
 
     /// Forgets what came before. For when the next frame does not follow the last one
@@ -133,6 +138,7 @@ impl Decoder {
     /// core, there can be nothing yet in the first frames.
     pub fn decode(&mut self, frame: &[u8]) -> Result<&AudioBuffer> {
         self.out.clear();
+        self.is_lossless = false;
         let mut core = None;
         let mut rest = frame;
         if !frame.starts_with(&header::EXTENSION_SYNC.to_be_bytes()) {
@@ -168,6 +174,7 @@ impl Decoder {
             let speakers = lossless.is_some_and(|l| l.speakers);
             match xll::decode(&data, speakers, core_rate, of_core) {
                 Ok(decoded) => {
+                    self.is_lossless = true;
                     self.out.sample_rate = decoded.rate;
                     self.out.lossless_bits = decoded.exact.then_some(decoded.resolution as u8);
                     let scale = 1.0 / (1u32 << (decoded.resolution - 1)) as f32;
@@ -253,10 +260,12 @@ impl<'a> Iterator for Frames<'a> {
 
     fn next(&mut self) -> Option<&'a [u8]> {
         while self.data.len() > 4 {
-            if let Some(end) = frame_end(self.data) {
+            if let End::At(end) = frame_end(self.data, true) {
                 let (frame, rest) = self.data.split_at(end);
-                self.data = rest;
-                return Some(frame);
+                if let End::At(_) = next_start(rest, true, starts_something) {
+                    self.data = rest;
+                    return Some(frame);
+                }
             }
             let next = (1..self.data.len()).find(|i| starts_something(&self.data[*i..]));
             self.data = &self.data[next.unwrap_or(self.data.len())..];
@@ -265,27 +274,60 @@ impl<'a> Iterator for Frames<'a> {
     }
 }
 
-/// Where the frame at the start of `data` ends, if there is one
-fn frame_end(data: &[u8]) -> Option<usize> {
+/// Where something ends
+enum End {
+    At(usize),
+    /// After the end of the data, which is not the one of the file
+    Beyond,
+    /// There is no frame, or nothing like one
+    Nowhere,
+}
+
+/// Where the frame at the start of `data` ends, by what its headers say. After the `last` data there is nothing else
+fn frame_end(data: &[u8], last: bool) -> End {
+    let cut = if last { End::Nowhere } else { End::Beyond };
     let mut end = 0;
     if data.starts_with(&header::CORE_SYNC.to_be_bytes()) {
-        end = FrameHeader::parse(data).ok()?.frame_size;
+        end = match FrameHeader::parse(data) {
+            Ok(h) => h.frame_size,
+            Err(Error::Truncated) => return cut,
+            Err(_) => return End::Nowhere,
+        };
         // An extension starts at a multiple of 4
         let aligned = (end..end + 4).find(|end| data.get(*end..).is_some_and(starts_something));
         end = aligned.unwrap_or(end);
     }
     // The substreams of a frame go in order: one with an index that is not higher is of the next frame
-    let mut last = None;
+    let mut before = None;
     while data.get(end..).is_some_and(|d| d.starts_with(&header::EXTENSION_SYNC.to_be_bytes())) {
-        let (index, size) = extension::index_and_size(&data[end..])?;
-        if last.is_some_and(|last| index <= last) {
+        let Some((index, size)) = extension::index_and_size(&data[end..]) else { return cut };
+        if before.is_some_and(|before| index <= before) {
             break;
         }
-        last = Some(index);
+        before = Some(index);
         end += size;
     }
-    // The sync word can be there by chance: another one has to go after the frame
-    (end > 0 && end <= data.len() && (data.len() - end < 4 || starts_something(&data[end..]))).then_some(end)
+    match end {
+        0 => End::Nowhere,
+        _ if end > data.len() => cut,
+        _ => End::At(end),
+    }
+}
+
+/// Where the next frame starts in what goes after one. The sync word can be there by chance, so without another one after
+/// it, it is not a frame. In a CD there can be zeros between them
+fn next_start(after: &[u8], last: bool, starts: impl Fn(&[u8]) -> bool) -> End {
+    /// How many zeros there can be
+    const FILLING: usize = 16 * 1024;
+
+    let zeros = after.iter().position(|b| *b != 0).unwrap_or(after.len());
+    match after.len() - zeros {
+        _ if starts(&after[zeros..]) => End::At(zeros),
+        0..=5 if last => End::At(after.len()),
+        0 if zeros >= FILLING => End::At(0),
+        0..=5 => End::Beyond,
+        _ => End::Nowhere,
+    }
 }
 
 fn starts_something(data: &[u8]) -> bool {

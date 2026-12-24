@@ -10,7 +10,7 @@ programa.
 |---|---|---|
 | AC-3 (Dolby Digital) | Todo, de mono a 5.1 | ETSI TS 102 366 |
 | E-AC-3 (Dolby Digital Plus) | De mono a 7.1 y más, con acople, extensión espectral y transformada híbrida | ETSI TS 102 366, anexo E |
-| DTS | El núcleo, de mono a 5.1 | ETSI TS 102 114 |
+| DTS | El núcleo, de mono a 5.1, con saltos y la duración exacta, también dentro de un WAV | ETSI TS 102 114 |
 | DTS-HD Master Audio | Sin pérdida, idéntico al original hasta 96 kHz, si no lleva núcleo DTS. Con núcleo, casi | ETSI TS 102 114, apartados 7 y 8 |
 | ADPCM | El de la IMA y el de Microsoft, en WAV, con saltos exactos | Microsoft, *Multimedia Data Standards Update* |
 | Musepack | Las versiones 7 y 8, con saltos y con la duración exacta | Pasado a Rust desde libmpcdec (BSD) |
@@ -35,7 +35,7 @@ Y lo que hace falta de algunos contenedores y formatos que ya decodifican otros:
 nepantla-codecs = { git = "https://github.com/AndrewSkarlet/Nepantla-Codecs" }
 ```
 
-Un archivo (con `ac3::Reader`, `adpcm::Reader`, `amr::Reader`, `musepack::Reader` o `speex::Reader`):
+Un archivo (con `ac3::Reader`, `adpcm::Reader`, `amr::Reader`, `dts::Reader`, `musepack::Reader` o `speex::Reader`):
 
 ```rust
 let mut lector = nepantla_codecs::ac3::Reader::open(std::fs::File::open("cancion.ac3")?)?;
@@ -45,18 +45,7 @@ while let Some(audio) = lector.next_frame()? {
 }
 ```
 
-Dentro de un contenedor (Matroska, MP4), cada paquete va tal cual a `Decoder::decode`. Al saltar a otro sitio, `reset`. Un `.dts`
-suelto se abre así también, buscando sus tramas con `dts::Frames`:
-
-```rust
-use nepantla_codecs::dts::{Decoder, Frames};
-
-let datos = std::fs::read("cancion.dts")?;
-let mut decodificador = Decoder::new();
-for trama in Frames::new(&datos) {
-    let audio = decodificador.decode(trama)?;
-}
-```
+Dentro de un contenedor (Matroska, MP4), cada paquete va tal cual a `Decoder::decode`. Al saltar a otro sitio, `reset`.
 
 Para escuchar un archivo convertido a WAV:
 
@@ -92,7 +81,11 @@ cargo run --release --example decode -- cancion.ac3 cancion.wav
   norma no explica: queda a unos 126 dB por debajo del máximo (68 dB en el LFE, que además usa un filtro que no está en la norma).
 - **Cuando suena solo el núcleo.** Con DTS-ES, DTS 96/24, DTS-HD High Resolution y Master Audio a más frecuencia que su
   núcleo. DTS Express no lleva núcleo y no se decodifica. De 192 kHz se da la mitad, 96 kHz, como permite la norma.
-- **En un WAV o un CD** el DTS va con los bytes al revés o en palabras de 14 bits: `Packing` lo reconoce y lo pone en orden.
+- **En un WAV o un CD** el DTS va con los bytes al revés o en palabras de 14 bits, y quien no lo reconoce lo toca como ruido.
+  `dts::is_dts` lo reconoce, también tras un silencio, y `dts::Reader` lo lee. `Packing` lo pone en orden para quien tenga los
+  datos por su cuenta.
+- **Los saltos** dan lo mismo que sin saltar, salvo el redondeo: decodifica antes un tercio de segundo, porque la predicción
+  sigue de lo que ella misma predijo.
 
 ## Cómo está hecha
 

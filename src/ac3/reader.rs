@@ -119,7 +119,9 @@ impl<R: Read + Seek> Reader<R> {
                 Index::Places(_) => self.next + unit.lost(self.at),
             };
             self.at = unit.at;
-            if start > std::mem::replace(&mut self.next, start) {
+            let before = self.position();
+            // Before the place of a jump, nothing is lost
+            if start > std::mem::replace(&mut self.next, start) && self.position() > before {
                 return Err(Error::Invalid("frames that can not be read"));
             }
             self.at += unit.size as u64;
@@ -128,8 +130,9 @@ impl<R: Read + Seek> Reader<R> {
             if self.next + unit.header.frames as u64 <= self.from {
                 continue;
             }
-            self.decoder.decode(self.source.bytes(unit.at, unit.size)?)?;
+            let decoded = self.decoder.decode(self.source.bytes(unit.at, unit.size)?).map(|_| ());
             if self.from < self.next {
+                decoded?;
                 let out = &mut self.decoder.out;
                 out.samples.drain(..self.from.saturating_sub(start) as usize * out.channels.count());
                 return Ok(Some(&self.decoder.out));

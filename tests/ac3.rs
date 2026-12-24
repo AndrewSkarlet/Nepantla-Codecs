@@ -234,6 +234,13 @@ fn a_reader_goes_on_after_damaged_frames() {
         }
         assert_eq!(lost, [(2, 1, Error::Checksum), (4, 2, Error::Invalid("frames that can not be read"))]);
         assert_eq!(samples, (frames - 4) * 1536);
+
+        // What is damaged before the place of a jump is not lost
+        for to in [3, 6] {
+            reader.seek(to * 1536).unwrap();
+            assert_eq!(reader.next_frame().map(|audio| audio.map(|a| a.frames())), Ok(Some(1536)), "{to}");
+            assert_eq!(reader.position(), (to + 1) * 1536);
+        }
     }
 
     // Something before the first frame, and something after the last one

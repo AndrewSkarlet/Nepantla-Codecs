@@ -5,7 +5,9 @@
 //! The core of DTS with the files of `tests/dts`, which are tones and noise made for this (see its README). What they
 //! do not have is in `src/dts/tests.rs`
 
-use nepantla_codecs::dts::{Decoder, FrameHeader, Frames, Packing};
+use std::io::Cursor;
+
+use nepantla_codecs::dts::{is_dts, Decoder, FrameHeader, Frames, Packing, Reader};
 use nepantla_codecs::{Channels, Error};
 
 fn file(name: &str) -> Vec<u8> {
@@ -52,11 +54,7 @@ fn it_gives_the_same_as_another_decoder() {
     }
 }
 
-/// In a WAV or a CD the 16-bit words are the other way round, or have only 14 bits so that it is not so loud when
-/// something plays it as if it were PCM
-#[test]
-fn it_reads_the_four_ways_to_write_it() {
-    let data = file("stereo_44100.dts");
+fn four_ways(data: &[u8]) -> [(Packing, Vec<u8>); 4] {
     let bits: Vec<u8> = data.iter().flat_map(|b| (0..8).rev().map(move |i| b >> i & 1)).collect();
     let words14: Vec<u8> = bits
         .chunks(14)
@@ -67,12 +65,20 @@ fn it_reads_the_four_ways_to_write_it() {
         })
         .collect();
     let swapped = |data: &[u8]| -> Vec<u8> { data.chunks_exact(2).flat_map(|w| [w[1], w[0]]).collect() };
-    let ways = [
-        (Packing::Words, data.clone()),
-        (Packing::SwappedWords, swapped(&data)),
+    [
+        (Packing::Words, data.to_vec()),
+        (Packing::SwappedWords, swapped(data)),
         (Packing::Words14, words14.clone()),
         (Packing::SwappedWords14, swapped(&words14)),
-    ];
+    ]
+}
+
+/// In a WAV or a CD the 16-bit words are the other way round, or have only 14 bits so that it is not so loud when
+/// something plays it as if it were PCM
+#[test]
+fn it_reads_the_four_ways_to_write_it() {
+    let data = file("stereo_44100.dts");
+    let ways = four_ways(&data);
     let expected = decode(&data);
     for (packing, written) in ways {
         assert_eq!(Packing::detect(&written), Some(packing));
@@ -158,4 +164,205 @@ fn it_survives_any_data() {
         }
     }
     assert!(good > 500 && bad > 500, "{good} and {bad}");
+}
+
+/// Everything that a file gives, and how much was lost
+fn read(data: &[u8]) -> (Vec<f32>, u64, Reader<Cursor<&[u8]>>) {
+    let mut reader = Reader::open(Cursor::new(data)).unwrap();
+    let (mut all, mut lost) = (Vec::new(), 0);
+    loop {
+        let before = reader.position();
+        match reader.next_frame() {
+            Ok(Some(audio)) => all.extend_from_slice(audio.samples()),
+            Ok(None) => return (all, lost, reader),
+            Err(_) => lost += reader.position() - before,
+        }
+    }
+}
+
+fn wav(data: &[u8], size: u32) -> Vec<u8> {
+    let mut wav = b"RIFF\0\0\0\0WAVELIST\x03\0\0\0abc\0fmt \x10\0\0\0".to_vec();
+    wav.extend([1, 0, 2, 0, 0x44, 0xac, 0, 0, 0x10, 0xb1, 2, 0, 4, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(size.to_le_bytes());
+    wav.extend(data);
+    wav
+}
+
+/// The same as decoding its frames, however it is written and whatever is around them
+#[test]
+fn it_reads_files() {
+    let data = file("stereo_44100.dts");
+    let (expected, _) = decode(&data);
+    // Each frame starts in another word, also with 14 bits
+    let mut written = four_ways(&[]);
+    for frame in Frames::new(&data) {
+        written.iter_mut().zip(four_ways(frame)).for_each(|((_, all), (_, frame))| all.extend(frame));
+    }
+    for (packing, written) in written {
+        let size = written.len() as u32;
+        let silence = [vec![0; 300_000], written.clone()].concat();
+        // In a CD, a track starts in the middle of a frame
+        let middle = [vec![0; 100], written[201..701].to_vec(), written.clone()].concat();
+        let after = [wav(&written, size), b"LIST\x04\0\0\0abcd".to_vec()].concat();
+        let ways = [written.clone(), silence.clone(), middle, wav(&written, size), wav(&silence, 0), after];
+        for (i, file) in ways.iter().enumerate() {
+            assert!(is_dts(Cursor::new(file)), "{packing:?} {i}");
+            let (got, lost, reader) = read(file);
+            assert_eq!((got.len(), lost), (expected.len(), 0), "{packing:?} {i}");
+            assert!(got == expected, "{packing:?} {i}");
+            assert_eq!((reader.frames(), reader.sample_rate()), (expected.len() as u64 / 2, 44_100));
+            assert_eq!((reader.channels(), reader.is_wav()), (Channels::STEREO, i > 2));
+            assert!(!reader.is_lossless());
+        }
+    }
+}
+
+/// Frames that do not fill their place are followed by zeros
+#[test]
+fn it_reads_files_with_filling_between_the_frames() {
+    let data = file("mono_256.dts");
+    let size = FrameHeader::parse(&data).unwrap().frame_size;
+    let filled: Vec<u8> = data.chunks(size).flat_map(|f| [f, &vec![0; 2048 - size][..]].concat()).collect();
+    let (got, lost, reader) = read(&filled);
+    assert_eq!((got.len(), lost, reader.frames()), (5120, 0, 5120));
+    assert!(got == decode(&data).0);
+}
+
+/// The files of the encoder of DTS-HD have more frames after the ones of the song
+#[test]
+fn it_reads_only_the_song_of_a_dtshd() {
+    let data = file("mono_256.dts");
+    let mut dtshd = Vec::new();
+    for (name, chunk) in [(b"DTSHDHDR", &[0; 16][..]), (b"STRMDATA", &data), (b"BLACKOUT", &data[..344])] {
+        dtshd.extend(name);
+        dtshd.extend((chunk.len() as u64).to_be_bytes());
+        dtshd.extend(chunk);
+    }
+    let (got, lost, reader) = read(&dtshd);
+    assert_eq!((got.len(), lost, reader.frames()), (5120, 0, 5120));
+    assert!(got == decode(&data).0 && !reader.is_wav());
+}
+
+#[test]
+fn a_jump_gives_the_same_as_without_it() {
+    let once = file("51_754.dts");
+    let data = once.repeat(8);
+    // With frames of several sizes it has to keep where they are
+    let other = [&file("mono_256.dts")[..], &file("mono_256.dts")[..344]].concat();
+    let uneven: Vec<u8> = other.chunks(344).enumerate().flat_map(|(i, f)| [f, &vec![0; i % 3 * 4]].concat()).collect();
+    let uneven = uneven.repeat(12);
+    for data in [data, uneven] {
+        let (all, lost, mut reader) = read(&data);
+        let (channels, frames) = (reader.channels().count(), reader.frames());
+        assert_eq!((all.len() as u64, lost), (frames * channels as u64, 0));
+        for to in [0, 1, 511, 512, 513, 20_000, 7, frames - 1, 30_011, frames, 0] {
+            reader.seek(to).unwrap();
+            assert_eq!(reader.position(), to);
+            let mut got = Vec::new();
+            while let Some(audio) = reader.next_frame().unwrap() {
+                got.extend_from_slice(audio.samples());
+            }
+            let expected = &all[to as usize * channels..];
+            assert_eq!(got.len(), expected.len(), "from {to}");
+            let worst = got.iter().zip(expected).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            assert!(worst < 1e-6, "{worst} from {to}");
+        }
+        reader.seek(frames + 10).unwrap();
+        assert!(reader.next_frame().unwrap().is_none());
+    }
+}
+
+/// What is lost is counted, so that the rest sounds in its place
+#[test]
+fn a_file_with_damaged_frames_goes_on() {
+    let data = file("mono_256.dts").repeat(6);
+    let (all, ..) = read(&data);
+    let mut damaged = data.clone();
+    damaged[20 * 344..21 * 344 + 100].fill(0xaa);
+    let (got, lost, reader) = read(&damaged);
+    assert_eq!((reader.frames(), lost), (30_720, 1024));
+    assert_eq!(got.len() as u64 + lost, 30_720);
+    assert_eq!(got[..20 * 512], all[..20 * 512]);
+    assert_eq!(got[got.len() - 18_000..], all[all.len() - 18_000..]);
+
+    // Also when there is nothing, which is not the filling that some files have
+    let mut hole = data.clone();
+    hole[30 * 344..33 * 344].fill(0);
+    let (got, lost, _) = read(&hole);
+    assert_eq!((got.len() as u64, lost), (30_720 - 1536, 1536));
+    assert_eq!(got[got.len() - 13_000..], all[all.len() - 13_000..]);
+
+    // What is damaged before the place of a jump is not lost
+    let mut reader = Reader::open(Cursor::new(&damaged[..])).unwrap();
+    reader.seek(23 * 512).unwrap();
+    let audio = reader.next_frame().unwrap().unwrap();
+    assert_eq!(audio.samples(), &all[23 * 512..24 * 512]);
+
+    // Cut short, what is there
+    let (got, lost, reader) = read(&data[..data.len() - 100]);
+    assert_eq!((got.len(), lost, reader.frames()), (30_720 - 512, 0, 30_720 - 512));
+}
+
+#[test]
+fn other_files_are_not_dts() {
+    let mut random = 0x1234_5678u32;
+    let noise: Vec<u8> = (0..400_000)
+        .map(|_| {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            random as u8
+        })
+        .collect();
+    // With a sync word by chance
+    let mut chance = noise.clone();
+    chance[1000..1008].copy_from_slice(&file("mono_256.dts")[..8]);
+    for data in [noise, chance, vec![0; 5_000_000], Vec::new(), b"RIFF".to_vec(), b"DTSHDHDR".to_vec()] {
+        for data in [wav(&data, data.len() as u32), data] {
+            assert!(!is_dts(Cursor::new(&data)));
+            assert!(Reader::open(Cursor::new(&data)).is_err());
+        }
+    }
+}
+
+/// It never panics, and it always ends
+#[test]
+fn a_reader_survives_any_file() {
+    let mut random = 0x1234_5678u32;
+    let mut next = move || {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        random as usize
+    };
+    let mut opened = 0;
+    for name in ["51_754.dts", "stereo_44100.dts", "mono_256.dts", "prediction.dts"] {
+        let data = wav(&file(name), 1_000_000);
+        for _ in 0..250 {
+            let mut data = data.clone();
+            for _ in 0..1 + next() % 12 {
+                let at = next() % data.len();
+                data[at] = next() as u8;
+            }
+            data.truncate(data.len() - next() % 3 * (next() % data.len()) / 2);
+            let Ok(mut reader) = Reader::open(Cursor::new(&data[..])) else { continue };
+            opened += 1;
+            for _ in 0..2 {
+                let (mut calls, mut last) = (0, reader.position());
+                loop {
+                    calls += 1;
+                    assert!(calls < 1000 && reader.position() >= last);
+                    last = reader.position();
+                    match reader.next_frame() {
+                        Ok(None) => break,
+                        Ok(Some(audio)) => assert!(audio.samples().iter().all(|s| s.is_finite())),
+                        Err(_) => {}
+                    }
+                }
+                reader.seek(next() as u64 % (reader.frames() + 1)).unwrap();
+            }
+        }
+    }
+    assert!(opened > 500, "{opened}");
 }

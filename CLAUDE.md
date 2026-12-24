@@ -47,7 +47,7 @@ borra, y un fallo que enseñe algo se anota.
 | Nivel de los diálogos | Se informa (`dialogue_level`) y no se aplica |
 | Escala del DTS | 2^-15.5, y 2^-23 en el LFE. **Medida**: la norma no la da |
 | Ruido de AC-3 | Su semilla sale de cada trama: tras un salto suena igual |
-| Al saltar, se decodifica antes | AC-3, 1 trama; Musepack 7, 32 tramas; Speex, 4000 muestras por cada 8 kHz; AMR, 50 tramas con voz, contando hacia atrás hasta 1500 de pausa |
+| Al saltar, se decodifica antes | AC-3, 1 trama; DTS, 32 (con 8 aún se notaba la predicción, a -66 dB); Musepack 7, 32 tramas; Speex, 4000 muestras por cada 8 kHz; AMR, 50 tramas con voz, contando hacia atrás hasta 1500 de pausa |
 | HE-AAC (`aac::Sbr`) | Hay que mirar unas 16 tramas: lo es si la mitad lleva SBR, y al menos 3 |
 | Matroska | Un elemento que no sea audio, hasta 64 MB. Los tiempos, en `time_unit` nanosegundos |
 
@@ -56,10 +56,10 @@ borra, y un fallo que enseñe algo se anota.
 | Módulo | De dónde sale | En Nepantla |
 |---|---|---|
 | `ac3` (AC-3 y E-AC-3) | ETSI TS 102 366 V1.4.1 | Sí |
-| `dts` (núcleo y Master Audio) | ETSI TS 102 114 V1.6.1 | **No**: falta la tabla (pendiente 1) y un `Reader` (pendiente 2) |
+| `dts` (núcleo y Master Audio) | ETSI TS 102 114 V1.6.1 | Sí: `.dts`, `.dtshd`, WAV de CD y Matroska |
 | `musepack` (versiones 7 y 8) | libmpcdec r495, BSD | Sí |
 | `speex` | libspeex 1.2.1, BSD | Sí |
-| `amr` (banda estrecha y ancha) | opencore-amr 0.1.6, Apache 2.0 | Sí, en `.amr` y `.awb`; dentro de 3GP, no (pendiente 3) |
+| `amr` (banda estrecha y ancha) | opencore-amr 0.1.6, Apache 2.0 | Sí, en `.amr` y `.awb`; dentro de 3GP, no (pendiente 1) |
 | `adpcm` (IMA y Microsoft, en WAV) | Microsoft, *Multimedia Data Standards Update* | Sí |
 | `matroska` | RFC 9559 y RFC 8794 | Sí. Las etiquetas las lee Symphonia, de `without_packets()` |
 | `mpeg` (tramas de MP1, MP2 y MP3; no decodifica) | — | Sí, en los que no dicen cuánto duran |
@@ -105,7 +105,7 @@ mira el código de salida.
 | Formato | Resultado |
 |---|---|
 | AC-3 y E-AC-3 | 90 a 143 dB bajo el audio contra ffmpeg, sin el ruido aleatorio; unos 35 archivos. Contra un decodificado de Nero, 0,0 a 0,2 dB por banda |
-| DTS, núcleo | 100 a 126 dB en los generados. En los reales, con la tabla puesta solo para comprobar, unos 135 dB bajo el máximo |
+| DTS, núcleo | 100 a 126 dB en los generados. En los reales, unos 135 dB bajo el máximo. 200 saltos en cada uno de 38 archivos, todos en su sitio |
 | DTS-HD sin núcleo | Idéntico al original, bit a bit |
 | DTS-HD con núcleo | Unos 126 dB bajo el máximo; 68 dB en el LFE |
 | Musepack | Diferencia máxima de 6·10⁻⁷ contra libmpcdec, en 14 archivos |
@@ -135,28 +135,22 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 
 ### De la librería, por importancia
 
-1. **DTS: la tabla que falta** (norma, D.10). ETSI no la publica en ninguna de sus 6 versiones. **21 de 21** archivos reales
-   con núcleo la necesitan. La API ya la acepta (`Decoder::set_codebooks`, 65 536 bytes). *Espera decisión: ver propuesta 1.*
-2. **`dts::Reader` no existe.** Es el único formato sin él: `dts::Frames` pide el archivo entero en memoria, sin duración ni
-   saltos. Hace falta antes de conectarlo a Nepantla.
-3. **AMR dentro de 3GP o MP4**, que es como graban algunos teléfonos, y como vienen los `.awb` de FFmpeg. `amr::Decoder` ya
+1. **AMR dentro de 3GP o MP4**, que es como graban algunos teléfonos, y como vienen los `.awb` de FFmpeg. `amr::Decoder` ya
    sirve; falta quien lea los paquetes: `mp4` solo lee la lista de edición, y Symphonia no reconoce `samr` ni `sawb`.
    Nepantla dice «no tiene pista de audio».
-4. **DTS en un WAV o un CD.** `dts::Packing::detect` lo reconoce, pero Nepantla lo abre como PCM (comprobado), y así suena a
-   ruido.
-5. **DTS, lo que suena solo con su núcleo:** DTS-ES, 96/24, High Resolution, y Master Audio a más frecuencia que su núcleo.
+2. **DTS, lo que suena solo con su núcleo:** DTS-ES, 96/24, High Resolution, y Master Audio a más frecuencia que su núcleo.
    DTS Express no suena. Está en la norma (apartados 6 y 9). DTS-HD de más de 24 bits o con grupos de canales distintos,
    tampoco.
-6. **DTS-HD con núcleo no es bit a bit:** falta la aritmética entera del núcleo y el filtro del LFE, que la norma no da.
-7. **E-AC-3 sin comprobar:** acople mejorado, inversión de fase y deltas de asignación de bits. Siguen la norma, pero no
+3. **DTS-HD con núcleo no es bit a bit:** falta la aritmética entera del núcleo y el filtro del LFE, que la norma no da.
+4. **E-AC-3 sin comprobar:** acople mejorado, inversión de fase y deltas de asignación de bits. Siguen la norma, pero no
    apareció ningún archivo que los use. No está el arreglo del ruido antes de los golpes (E.2.7), que es opcional. De Atmos
    suena la mezcla, no los objetos.
-8. **Matroska:** no lee etiquetas ni carátulas, y no descomprime pistas en zlib (`Track::encoded`).
-9. **AC-3 dentro de un WAV** (IEC 61937): no se reconoce ni se probó.
-10. **Pruebas que faltan:** el detector de HE-AAC solo tiene tramas sintéticas en el repo (con archivos reales se probó en
+5. **Matroska:** no lee etiquetas ni carátulas, y no descomprime pistas en zlib (`Track::encoded`).
+6. **AC-3 dentro de un WAV** (IEC 61937): no se reconoce ni se probó.
+7. **Pruebas que faltan:** el detector de HE-AAC solo tiene tramas sintéticas en el repo (con archivos reales se probó en
     local); en 32 bits compila, y las pruebas no se han corrido.
-11. **Un solo ejemplo** (`examples/decode.rs`), y no abre contenedores.
-12. **`main` está vacía**, así que el `git = …` del README no le funciona a nadie más todavía.
+8. **Un solo ejemplo** (`examples/decode.rs`), y no abre contenedores.
+9. **`main` está vacía**, así que el `git = …` del README no le funciona a nadie más todavía.
 
 ### De Nepantla, relacionados
 
@@ -166,9 +160,10 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
   app, y la MPL, decir dónde está el código: hay que ponerlo antes de repartirla. Están en `LICENSES/`.
 - **MKA hechos con ffmpeg:** no salen el título, el álbum ni la carátula, y el artista aparece como artista del álbum. Ya
   pasaba antes.
-- **DST:** la norma (ISO/IEC 14496-3) cuesta 221 CHF. *Espera decisión.*
-- **ISO de SACD:** no hay especificación pública usable; se deduciría mirando discos propios. *Espera decisión.* Sin DST solo
-  sonaría el estéreo sin comprimir.
+- **DST:** hace falta una copia legítima de la norma (ISO/IEC 14496-3, parte 10). Andrew la busca en una biblioteca. Los detalles, en
+  `docs/ESTADO-codecs.md` de Nepantla. Ojo: `dst-decoder` y `sacd-rs` dicen Apache 2.0, pero vienen de `sacd-ripper`.
+- **ISO de SACD:** su estructura ya se dedujo de un disco (en ese mismo documento). *Espera el OK de Andrew.* Sin DST solo sonaría
+  el estéreo sin comprimir.
 - **WMA:** no es viable sin FFmpeg, porque no hay norma pública.
 - **Pistas virtuales** (`.cue` e índice de la ISO): bloque final, cuando la interfaz esté en `main`.
 - **Licencia de Nepantla:** sin escoger. libsoxr es LGPL 2.1 y pone condiciones al repartir la app.
@@ -213,8 +208,10 @@ Para que quien siga pueda decir con certeza de dónde salió todo:
 - **Crates:** de `dst-decoder` (Apache 2.0) se vieron unas 120 líneas de su interfaz, y se ejecutó para medir su velocidad;
   de `sacd-rs` (Apache 2.0), los nombres de las estructuras del disco. Quien escriba DST o SACD debe saberlo. De otros
   (`oxideav-aac`, `-ac3`, `-speex`, `-musepack`, `-wma`), su README.
-- **`oxideav-dts` (MIT):** se leyeron su README y el inicio de su archivo de tablas. Sus tablas D.10 se cargaron **solo en
-  local** para comprobar el decodificador. No están en ningún repo.
+- **Las tablas de D.10 (DTS)** están medidas (24 dic 2026, decisión de Andrew): `tools/measure_dts.py` escribe archivos DTS
+  con cada entrada, los pasa por ffmpeg como programa aparte y saca los números del sonido. No se abrió su código. Salieron
+  idénticas a las de `oxideav-dts` (MIT), que solo se usaron para comparar, en local; de ese crate se leyeron su README y el
+  inicio de su archivo de tablas. `dcadec` y las tablas de FFmpeg son LGPL: se propuso portarlas y se descartó.
 - **SACD:** la única especificación encontrada está marcada «Confidencial» por Philips. Se vieron su portada y algunos
   resultados de búsqueda, y se descartó: no usarla.
 - Quien escribió esto es un modelo de IA, y no puede asegurar que en su entrenamiento no hubiera código parecido.
@@ -227,15 +224,11 @@ lo decodifica Android.
 
 Ninguna está aprobada: hay que preguntar antes de empezarlas.
 
-1. **DTS que suene.** Usar las tablas de `oxideav-dts` con su aviso MIT, en una `feature` aparte y apagada por defecto. Es lo
-   más rápido; su punto débil es que dice que dos fuentes coinciden y no publica cuáles. La alternativa es medirlas con
-   ffmpeg como programa aparte: más trabajo, y origen propio.
-2. **`dts::Reader`**, y con él los `.dts` y los WAV y CD con DTS en Nepantla (pendientes 2 y 4). El aviso «es DTS» en un WAV
-   se puede hacer ya, sin la tabla.
-3. **Que `mp4` entregue paquetes.** Resolvería AMR en 3GP, y quizá los HE-AAC que Symphonia no abre.
-4. **Etiquetas y carátula en `matroska`**, para arreglar los MKA de ffmpeg en Nepantla.
-5. **Publicar la 0.1.0:** merge a `main`, etiqueta y registro de cambios. Después, crates.io.
-6. **Más ejemplos:** sacar una pista de un MKA y decodificarla, y saltar a un punto.
-7. **Prueba con datos basura más larga en GitHub**, una vez por semana, y las pruebas en 32 bits.
-8. **Medir en un teléfono** cuánto tarda y cuánta batería gasta cada formato.
-9. **Las extensiones de DTS** (96/24, ES, High Resolution, Express), solo si alguien tiene archivos así y la tabla ya está.
+1. **Que `mp4` entregue paquetes.** Resolvería AMR en 3GP, y quizá los HE-AAC que Symphonia no abre.
+2. **Etiquetas y carátula en `matroska`**, para arreglar los MKA de ffmpeg en Nepantla.
+3. **Publicar la 0.1.0:** merge a `main`, etiqueta y registro de cambios. Después, crates.io.
+4. **Más ejemplos:** sacar una pista de un MKA y decodificarla, y saltar a un punto.
+5. **Prueba con datos basura más larga en GitHub**, una vez por semana, y las pruebas en 32 bits.
+6. **Medir en un teléfono** cuánto tarda y cuánta batería gasta cada formato.
+7. **Las extensiones de DTS** (96/24, ES, High Resolution, Express), solo si alguien tiene archivos así. Express está entero en la norma
+   (apartado 9); para unir las bandas de 192 kHz, la norma no da el filtro.

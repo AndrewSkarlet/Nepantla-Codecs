@@ -13,10 +13,10 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     };
     let data = std::fs::read(input)?;
     let mut song = Song::default();
-    if let Some(packing) = dts::Packing::detect(&data) {
-        let mut decoder = dts::Decoder::new();
-        for frame in dts::Frames::new(&packing.unpack(&data)) {
-            song.add(decoder.decode(frame));
+    if dts::is_dts(std::io::Cursor::new(&data)) {
+        let mut reader = dts::Reader::open(std::io::Cursor::new(&data))?;
+        while let Some(frame) = reader.next_frame().transpose() {
+            song.add(frame);
         }
     } else if data.starts_with(b"MP+") || data.starts_with(b"MPCK") || data.starts_with(b"ID3") {
         let mut reader = musepack::Reader::open(std::io::Cursor::new(&data))?;
