@@ -1,0 +1,341 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The frames of MPEG audio (MP1, MP2 and MP3), without decoding them: how long a file really is, and each frame of it.
+//!
+//! The first frame of many files says how many of them there are (`Xing`, `Info` or `VBRI`). When it does not, the
+//! length can only be known by going through all the file, and guessing it from its first frames can be very wrong.
+//!
+//! ```no_run
+//! let mut reader = nepantla_codecs::mpeg::Reader::open(std::fs::File::open("song.mp3")?)?;
+//! println!("{} samples", reader.frames());
+//! while let Some((data, first_sample)) = reader.next_packet()? {
+//!     println!("{} bytes for sample {first_sample}", data.len());
+//! }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+use std::io::{Read, Seek};
+
+use crate::source::Source;
+use crate::{Error, Result};
+
+/// The four bytes at the start of each frame
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameHeader {
+    /// 1, 2 or 3
+    pub layer: u8,
+    /// Sample rate, in Hz. The ones below 32 kHz are of MPEG 2, and the ones below 16 kHz of MPEG 2.5
+    pub sample_rate: u32,
+    /// In kbit/s
+    pub bit_rate: u32,
+    /// 1 or 2
+    pub channels: u8,
+    /// Bytes of the whole frame
+    pub size: usize,
+    /// Samples of each channel in the frame
+    pub frames: u32,
+}
+
+impl FrameHeader {
+    /// Reads a header. The free format, which does not say its size, is not here
+    pub fn parse(data: &[u8]) -> Result<Self> {
+        let b: [u8; 4] = data.get(..4).and_then(|b| b.try_into().ok()).ok_or(Error::Truncated)?;
+        if b[0] != 0xff || b[1] & 0xe0 != 0xe0 {
+            return Err(Error::Invalid("no sync word"));
+        }
+        // How many times lower than in MPEG 1 the sample rate is
+        let lower = match b[1] >> 3 & 3 {
+            0 => 4,
+            2 => 2,
+            3 => 1,
+            _ => return Err(Error::Invalid("MPEG version")),
+        };
+        let layer = 4 - (b[1] >> 1 & 3);
+        const RATES: [u32; 3] = [44_100, 48_000, 32_000];
+        let sample_rate = RATES.get(b[2] as usize >> 2 & 3).ok_or(Error::Invalid("sample rate"))? / lower;
+        const BIT_RATES: [[u32; 14]; 5] = [
+            [32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
+            [32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
+            [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+            [32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+            [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+        ];
+        let table = match (lower, layer) {
+            (_, 4) => return Err(Error::Invalid("MPEG layer")),
+            (1, layer) => layer as usize - 1,
+            (_, 1) => 3,
+            _ => 4,
+        };
+        let index = (b[2] >> 4) as usize;
+        let bit_rate = *index.checked_sub(1).and_then(|i| BIT_RATES[table].get(i)).ok_or(Error::Invalid("bit rate"))?;
+        let padding = b[2] as u32 >> 1 & 1;
+        let (frames, size) = match layer {
+            1 => (384, (12_000 * bit_rate / sample_rate + padding) * 4),
+            3 if lower > 1 => (576, 72_000 * bit_rate / sample_rate + padding),
+            _ => (1152, 144_000 * bit_rate / sample_rate + padding),
+        };
+        let channels = if b[3] >> 6 == 3 { 1 } else { 2 };
+        Ok(Self { layer, sample_rate, bit_rate, channels, size: size as usize, frames })
+    }
+
+    /// Whether they can be of the same stream. Mono and stereo can be together
+    fn goes_with(&self, other: &Self) -> bool {
+        (self.layer, self.sample_rate) == (other.layer, other.sample_rate)
+    }
+}
+
+/// How much is looked at to find a frame. There can be a lot of other things before the first one
+const WINDOW: usize = 32 * 1024;
+
+/// How far away the first frame can be, after the tags
+const FARTHEST: u64 = 1 << 20;
+
+/// How many frames there are between two of the index
+const STEP: u64 = 32;
+
+/// Finds the frames of a file
+pub struct Reader<R> {
+    source: Source<R>,
+    header: FrameHeader,
+    counted: bool,
+    /// Where one of each [`STEP`] frames is
+    index: Vec<u64>,
+    count: u64,
+    /// Where the frames end: there can be tags after them
+    end: u64,
+    /// The next frame, and where it is
+    next: u64,
+    at: u64,
+}
+
+impl<R: Read + Seek> Reader<R> {
+    /// Opens a file and goes through all of it
+    pub fn open(reader: R) -> Result<Self> {
+        let mut source = Source::new(reader);
+        let mut start = 0;
+        while let Some(size) = id3v2(source.bytes(start, 10)?) {
+            start += size;
+        }
+        let end = end_of_audio(&mut source)?;
+        let (mut at, header) = first_frame(&mut source, start, end)?;
+        let mut counted = false;
+        if let Some(says) = length_frame(&header, source.bytes(at, header.size)?) {
+            // It has no audio
+            counted = says;
+            at += header.size as u64;
+        }
+        let (mut index, mut count, start) = (Vec::new(), 0, at);
+        while let Some((place, h)) = next_frame(&mut source, at, end, &header)? {
+            if count % STEP == 0 {
+                index.push(place);
+            }
+            count += 1;
+            at = place + h.size as u64;
+        }
+        Ok(Self { source, header, counted, index, count, end, next: 0, at: start })
+    }
+
+    /// The header of the first frame
+    pub fn header(&self) -> &FrameHeader {
+        &self.header
+    }
+
+    /// Whether the first frame said how many there are. That one is not given
+    pub fn says_its_length(&self) -> bool {
+        self.counted
+    }
+
+    /// Samples of each channel in all the frames of the file, with the ones that the encoder added
+    pub fn frames(&self) -> u64 {
+        self.count * self.header.frames as u64
+    }
+
+    /// The next frame and its first sample, or `None` at the end
+    pub fn next_packet(&mut self) -> Result<Option<(&[u8], u64)>> {
+        let Some((place, h)) = next_frame(&mut self.source, self.at, self.end, &self.header)? else {
+            return Ok(None);
+        };
+        let sample = self.next * self.header.frames as u64;
+        self.next += 1;
+        self.at = place + h.size as u64;
+        Ok(Some((self.source.bytes(place, h.size)?, sample)))
+    }
+
+    /// Goes to the frame that has a sample, and gives its first one
+    pub fn seek(&mut self, sample: u64) -> Result<u64> {
+        self.walk(sample, 0)
+    }
+
+    /// The same, but as many frames before as a decoder needs to have that one right: in MP3 it can use the data of the
+    /// ones before it, and each frame is completed with the last one
+    pub fn seek_to_decode(&mut self, sample: u64) -> Result<u64> {
+        // `main_data_begin` has 9 bits, and what is in the frames that is not data does not count
+        self.walk(sample, if self.header.layer == 3 { 511 } else { 1 })
+    }
+
+    fn walk(&mut self, sample: u64, needed: usize) -> Result<u64> {
+        let target = (sample / self.header.frames as u64).min(self.count);
+        let mut step = target.min(self.count.saturating_sub(1)) / STEP;
+        let mut places: Vec<(u64, usize)> = Vec::new();
+        let first = loop {
+            let Some(at) = self.index.get(step as usize) else { return Ok(0) };
+            (self.next, self.at) = (step * STEP, *at);
+            places.clear();
+            while self.next < target {
+                let Some((place, h)) = next_frame(&mut self.source, self.at, self.end, &self.header)? else { break };
+                places.push((place, h.size.saturating_sub(4 + 2 + 32)));
+                self.next += 1;
+                self.at = place + h.size as u64;
+            }
+            // From the last one back, until there is enough. One more is for the overlap of the transform
+            let mut enough = 0;
+            let from = places.iter().rposition(|(_, size)| {
+                enough += size;
+                needed > 0 && enough >= needed
+            });
+            match from {
+                _ if needed == 0 => return Ok(self.next * self.header.frames as u64),
+                Some(from) if from > 0 || step == 0 => break from.saturating_sub(1),
+                None if step == 0 => break 0,
+                _ => step -= 1,
+            }
+        };
+        if let Some((place, _)) = places.get(first) {
+            (self.next, self.at) = (step * STEP + first as u64, *place);
+        }
+        Ok(self.next * self.header.frames as u64)
+    }
+
+    /// Gives back what it was reading from
+    pub fn into_inner(self) -> R {
+        self.source.into_inner()
+    }
+}
+
+/// Whether a file says how long it is, looking only at its first frame. `None` if it does not start with a frame, after
+/// its tags
+pub fn declares_its_length<R: Read + Seek>(reader: R) -> Result<Option<bool>> {
+    let mut source = Source::new(reader);
+    let mut start = 0;
+    while let Some(size) = id3v2(source.bytes(start, 10)?) {
+        start += size;
+    }
+    let Ok(header) = FrameHeader::parse(source.bytes(start, 4)?) else { return Ok(None) };
+    let second = FrameHeader::parse(source.bytes(start + header.size as u64, 4)?);
+    if !second.is_ok_and(|h| h.goes_with(&header)) {
+        return Ok(None);
+    }
+    Ok(Some(length_frame(&header, source.bytes(start, header.size)?).unwrap_or(false)))
+}
+
+/// The size of an ID3v2 tag, if there is one
+fn id3v2(start: &[u8]) -> Option<u64> {
+    if start.len() < 10 || !start.starts_with(b"ID3") {
+        return None;
+    }
+    let size = start[6..10].iter().fold(0, |size, b| size << 7 | (b & 0x7f) as u64);
+    Some(10 + size + if start[5] & 0x10 != 0 { 10 } else { 0 })
+}
+
+/// Without the tags that go after the audio: ID3v1 and APE
+fn end_of_audio<R: Read + Seek>(source: &mut Source<R>) -> Result<u64> {
+    let mut end = source.length()?;
+    if end >= 128 && source.bytes(end - 128, 3)? == b"TAG" {
+        end -= 128;
+    }
+    if end >= 32 {
+        let footer = source.bytes(end - 32, 32)?;
+        if footer.starts_with(b"APETAGEX") {
+            let number = |i: usize| u32::from_le_bytes([footer[i], footer[i + 1], footer[i + 2], footer[i + 3]]);
+            // The size counts the footer, and not the header
+            let size = number(12) as u64 + if number(20) >> 31 == 1 { 32 } else { 0 };
+            end = end.checked_sub(size).unwrap_or(end);
+        }
+    }
+    Ok(end)
+}
+
+/// Three headers in a row that go together: fewer of them can be there by chance
+fn first_frame<R: Read + Seek>(source: &mut Source<R>, start: u64, end: u64) -> Result<(u64, FrameHeader)> {
+    let mut at = start;
+    while at < end.min(start + FARTHEST) {
+        let window = source.bytes(at, WINDOW)?;
+        let found = window.windows(2).position(|w| w[0] == 0xff && w[1] & 0xe0 == 0xe0);
+        let Some(place) = found else {
+            at += window.len().max(2) as u64 - 1;
+            continue;
+        };
+        at += place as u64;
+        if let Ok(first) = FrameHeader::parse(&window[place..]) {
+            let (mut next, mut right) = (at, 0);
+            while right < 3 {
+                match FrameHeader::parse(source.bytes(next, 4)?) {
+                    Ok(h) if h.goes_with(&first) => next += h.size as u64,
+                    _ => break,
+                }
+                right += 1;
+            }
+            // In a very short file there can be fewer
+            if right == 3 || right > 0 && next >= end {
+                return Ok((at, first));
+            }
+        }
+        at += 1;
+    }
+    Err(Error::Invalid("that is not MPEG audio"))
+}
+
+/// The next whole frame from a place on, skipping what is damaged
+fn next_frame<R: Read + Seek>(
+    source: &mut Source<R>,
+    mut at: u64,
+    end: u64,
+    like: &FrameHeader,
+) -> Result<Option<(u64, FrameHeader)>> {
+    let mut lost = false;
+    while at < end {
+        if let Ok(h) = FrameHeader::parse(source.bytes(at, 4)?) {
+            let after = at + h.size as u64;
+            let follows = |b: &[u8]| FrameHeader::parse(b).is_ok_and(|h| h.goes_with(like));
+            if h.goes_with(like) && after <= end && (!lost || after == end || follows(source.bytes(after, 4)?)) {
+                return Ok(Some((at, h)));
+            }
+            if after > end && !lost {
+                return Ok(None);
+            }
+        }
+        lost = true;
+        let window = source.bytes(at + 1, WINDOW)?;
+        match window.windows(2).position(|w| w[0] == 0xff && w[1] & 0xe0 == 0xe0) {
+            Some(place) => at += 1 + place as u64,
+            None => at += window.len().max(1) as u64,
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the first frame is a `Xing`, `Info` or `VBRI`, and then if it says how many frames there are
+fn length_frame(header: &FrameHeader, frame: &[u8]) -> Option<bool> {
+    if header.layer != 3 {
+        return None;
+    }
+    let (mpeg1, mono) = (header.sample_rate >= 32_000, header.channels == 1);
+    // After the side information of the layer III
+    let place = 4 + match (mpeg1, mono) {
+        (true, false) => 32,
+        (true, true) | (false, false) => 17,
+        (false, true) => 9,
+    };
+    let tag = |at: usize, names: &[&[u8]]| {
+        let has = |name: &&[u8]| frame.get(at..).is_some_and(|b| b.starts_with(name));
+        let number = |at: usize| frame.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+        names.iter().any(has).then(|| (number(at + 4), number(at + 8), number(at + 14)))
+    };
+    // The flags of Xing say if the count is there, and VBRI always has it
+    if let Some((flags, count, _)) = tag(place, &[b"Xing", b"Info"]) {
+        return Some(flags.is_some_and(|f| f & 1 != 0) && count.is_some_and(|c| c > 0));
+    }
+    tag(36, &[b"VBRI"]).map(|(_, _, count)| count.is_some_and(|c| c > 0))
+}

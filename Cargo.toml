@@ -1,0 +1,92 @@
+[package]
+name = "nepantla-codecs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MPL-2.0 AND BSD-3-Clause AND Apache-2.0"
+description = "Audio decoders in pure Rust: AC-3, E-AC-3, DTS, Musepack, Speex and AMR"
+repository = "https://github.com/AndrewSkarlet/Nepantla-Codecs"
+readme = "README.md"
+keywords = ["audio", "decoder", "ac3", "dts", "musepack", "amr"]
+categories = ["multimedia::audio", "multimedia::encoding"]
+exclude = ["/tools", "/.github"]
+
+[features]
+default = ["aac", "ac3", "adpcm", "amr", "dts", "matroska", "mp4", "mpeg", "musepack", "ogg", "pcm", "sacd", "speex"]
+# Whether AAC is in fact HE-AAC, without decoding it
+aac = []
+# AC-3 (Dolby Digital) and E-AC-3 (Dolby Digital Plus)
+ac3 = []
+# ADPCM of the IMA and of Microsoft, in WAV files
+adpcm = []
+# AMR and AMR-WB. Under the Apache License 2.0 of the library it comes from
+amr = []
+# DTS (Coherent Acoustics) and DTS-HD Master Audio
+dts = []
+# The Matroska container (MKA, MKV and WebM)
+matroska = []
+# What the encoder added to the tracks of an MP4
+mp4 = []
+# The frames of MP1, MP2 and MP3, without decoding them
+mpeg = []
+# Musepack, stream versions 7 and 8. Under the 3-clause BSD licence of the library it comes from
+musepack = []
+# The pages of an Ogg
+ogg = []
+# Where the samples of an AIFF or a CAF are, also if it is cut short
+pcm = []
+# The image of a Super Audio CD: its index and its frames, without decoding DST
+sacd = []
+# Speex. Under the 3-clause BSD licence of the library it comes from
+speex = ["ogg"]
+
+[[example]]
+name = "decode"
+required-features = ["ac3", "adpcm", "amr", "dts", "musepack", "speex"]
+
+[[test]]
+name = "ac3"
+required-features = ["ac3"]
+
+[[test]]
+name = "adpcm"
+required-features = ["adpcm"]
+
+[[test]]
+name = "amr"
+required-features = ["amr"]
+
+[[test]]
+name = "dts"
+required-features = ["dts"]
+
+[[test]]
+name = "matroska"
+required-features = ["matroska"]
+
+[[test]]
+name = "mp4"
+required-features = ["mp4"]
+
+[[test]]
+name = "mpeg"
+required-features = ["mpeg"]
+
+[[test]]
+name = "musepack"
+required-features = ["musepack"]
+
+[[test]]
+name = "pcm"
+required-features = ["pcm"]
+
+[[test]]
+name = "sacd"
+required-features = ["sacd"]
+
+[[test]]
+name = "speex"
+required-features = ["speex"]
+
+[profile.test]
+opt-level = 2

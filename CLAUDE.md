@@ -1,0 +1,244 @@
+# Nepantla Codecs: guía para trabajar aquí
+
+Decodificadores de audio en Rust puro, hechos para [Nepantla](https://github.com/AndrewSkarlet/Nepantla) y para quien los
+quiera usar. Este archivo dice las reglas, cómo se prueba, qué falta, qué falló y qué se propone. Lo que ve quien usa la
+librería está en `README.md` y `README.en.md`.
+
+Estado al 24 de diciembre de 2026, en `c4b442d`, que es el que usa Nepantla 0.31.0. **Al terminar algo, actualiza aquí su fila**: un pendiente resuelto se
+borra, y un fallo que enseñe algo se anota.
+
+## Reglas
+
+**De quién es cada decisión**
+- Sin merge ni PR si no se piden. El trabajo está en `adrcldev/happy-hawking-7igos8`; Andrew pidió su PR a `main` el 24 de diciembre de 2026.
+- **Nepantla fija un commit de aquí por su hash.** No se reescribe el historial, y un PR se une con «merge commit», no con «squash»: si ese
+  commit se pierde, Nepantla no compila.
+- No se reporta ni se envía nada a Symphonia ni a otros proyectos. El resumen de observaciones está en Nepantla, en
+  `docs/Observaciones-Symphonia.md`, y no se ha enviado.
+- El repositorio es público: ni datos personales, ni rutas de una máquina, ni archivos de música ajenos.
+
+**Código limpio**
+- Nada de GPL ni LGPL, ni copiado ni adaptado. FFmpeg se usa **solo como programa aparte**, para comparar.
+- Lo propio se escribe desde la norma, y el comentario dice de qué apartado sale.
+- Se puede pasar a Rust código BSD, MIT o Apache si conserva su encabezado, su texto en `LICENSES/` y su fila en
+  `LICENSES/README.md`.
+- Los parámetros medidos (no dichos por la norma) se marcan como medidos en su comentario.
+- Al abrir código ajeno, se anota en [Procedencia](#procedencia).
+
+**Forma**
+- Sin dependencias y sin `unsafe` (`#![forbid(unsafe_code)]`). Todo lo público lleva documentación.
+- Código, comentarios, mensajes de error y pruebas en **inglés**. Commits, y lo que se habla, en **español**. Los dos README
+  dicen lo mismo.
+- Los commits: uno por formato o pieza, con sus pruebas.
+- Un módulo y una `feature` por formato, todos en `default`. Un formato nuevo va en `src/lib.rs`, `Cargo.toml` (feature,
+  `[[test]]`), la lista de `tests.yml`, los dos README y `LICENSES/` si es portado.
+- `Decoder` recibe paquetes de un contenedor. `Reader<R: Read + Seek>` abre archivos: `next_frame`, `seek`, `frames`,
+  `position`. Lee por ventanas: nunca carga el archivo entero.
+- `Error::Unsupported` es «está bien, pero no lo sabemos leer»; `Invalid`, «está mal»; `Truncated`, «se acabó».
+- Un archivo malo nunca provoca un `panic` ni un ciclo sin fin, y lo que sigue a un daño se decodifica.
+
+## Parámetros
+
+| Qué | Valor |
+|---|---|
+| Versión | 0.1.0, sin publicar en crates.io |
+| Rust | Mínimo 1.80. El estilo (`fmt` y `clippy`) se revisa con 1.100 fijo |
+| Licencia | `MPL-2.0 AND BSD-3-Clause AND Apache-2.0` |
+| Salida | `f32` entrelazadas, ±1.0, todos los canales en el orden de un WAV, sin mezclar a estéreo |
+| Rango dinámico (AC-3, DTS) | 1.0 por defecto, como pide la norma. **Nepantla usa 0.0**: la mezcla original |
+| Nivel de los diálogos | Se informa (`dialogue_level`) y no se aplica |
+| Escala del DTS | 2^-15.5, y 2^-23 en el LFE. **Medida**: la norma no la da |
+| Ruido de AC-3 | Su semilla sale de cada trama: tras un salto suena igual |
+| Al saltar, se decodifica antes | AC-3, 1 trama; DTS, 32 (con 8 aún se notaba la predicción, a -66 dB); Musepack 7, 32 tramas; Speex, 4000 muestras por cada 8 kHz; AMR, 50 tramas con voz, contando hacia atrás hasta 1500 de pausa |
+| HE-AAC (`aac::Sbr`) | Hay que mirar unas 16 tramas: lo es si la mitad lleva SBR, y al menos 3 |
+| Matroska | Un elemento que no sea audio, hasta 64 MB. Los tiempos, en `time_unit` nanosegundos |
+
+## Qué hay
+
+| Módulo | De dónde sale | En Nepantla |
+|---|---|---|
+| `ac3` (AC-3 y E-AC-3) | ETSI TS 102 366 V1.4.1 | Sí |
+| `dts` (núcleo y Master Audio) | ETSI TS 102 114 V1.6.1 | Sí: `.dts`, `.dtshd`, WAV de CD y Matroska |
+| `musepack` (versiones 7 y 8) | libmpcdec r495, BSD | Sí |
+| `speex` | libspeex 1.2.1, BSD | Sí |
+| `amr` (banda estrecha y ancha) | opencore-amr 0.1.6, Apache 2.0 | Sí, en `.amr` y `.awb`; dentro de 3GP, no (pendiente 1) |
+| `adpcm` (IMA y Microsoft, en WAV) | Microsoft, *Multimedia Data Standards Update* | Sí |
+| `matroska` | RFC 9559 y RFC 8794 | Sí. Las etiquetas las lee Symphonia, de `without_packets()` |
+| `mpeg` (tramas de MP1, MP2 y MP3; no decodifica) | — | Sí, en los que no dicen cuánto duran |
+| `mp4` (lista de edición) | — | Sí |
+| `pcm` (AIFF y CAF) | — | Sí, solo si están cortados |
+| `ogg` (última página entera) | — | Sí, solo si están cortados |
+| `sacd` (ISO de Super Audio CD, sin decodificar DST) | Deducido de dos discos | Sí: como una sola canción, si no trae DST |
+| `aac` (detecta HE-AAC; no decodifica) | — | Sí. El HE-AAC lo decodifica Android |
+
+`matroska`, `mpeg`, `mp4`, `pcm`, `ogg`, `aac` y `adpcm` reemplazan los 13 parches de Symphonia: Nepantla usa ya la 0.6.1 publicada, sin fork. Nepantla
+fija esta librería por hash en `motor/Cargo.toml` y la usa desde `motor/src/codecs.rs` y `motor/src/contenedores.rs`.
+
+## Cómo se prueba
+
+Antes de cada push, todo esto tiene que pasar. GitHub hace lo mismo, con las pruebas en el Rust estable
+(`.github/workflows/tests.yml`):
+
+```sh
+export RUSTFLAGS='-D warnings' RUSTDOCFLAGS='-D warnings'
+cargo +1.100 fmt --check
+cargo +1.100 test
+cargo +1.100 clippy --all-targets
+for f in aac ac3 adpcm amr dts matroska mp4 mpeg musepack ogg pcm sacd speex; do
+  cargo +1.100 clippy --all-targets --no-default-features --features $f
+done
+cargo +1.100 doc --no-deps
+cargo +1.80 build
+```
+
+**77 pruebas y 11 ejemplos de la documentación, 0 fallos.** No encadenes el push con `;` detrás de las pruebas: usa `&&`, o
+mira el código de salida.
+
+- **Archivos de prueba.** Solo tonos y ruido generados, en `tests/<formato>/`, con un README que dice cómo se hicieron. Las
+  muestras de FFmpeg y de la gente tienen derechos: se usan en local y no se suben.
+- **Contra qué se compara.** La biblioteca original en lo portado; ffmpeg como programa aparte en lo demás
+  (`tools/compare.py`, con lo que abra el ejemplo `decode`).
+- **Que la prueba sirva.** Cambia un número o un signo del decodificador: alguna prueba tiene que fallar. En AMR se hizo con
+  40 cambios al azar; se notaron 31 y los otros 9 eran equivalentes o de una unidad entre miles.
+- **Datos basura.** Cada formato tiene una prueba con archivos dañados al azar.
+- **Al cambiar algo que use Nepantla**, corre también la suite del motor (541 pasan, 8 ignoradas).
+
+### Lo medido
+
+| Formato | Resultado |
+|---|---|
+| AC-3 y E-AC-3 | 90 a 143 dB bajo el audio contra ffmpeg, sin el ruido aleatorio; unos 35 archivos. Contra un decodificado de Nero, 0,0 a 0,2 dB por banda |
+| DTS, núcleo | 100 a 126 dB en los generados. En los reales, unos 135 dB bajo el máximo. 200 saltos en cada uno de 38 archivos, todos en su sitio |
+| DTS-HD sin núcleo | Idéntico al original, bit a bit |
+| DTS-HD con núcleo | Unos 126 dB bajo el máximo; 68 dB en el LFE |
+| Musepack | Diferencia máxima de 6·10⁻⁷ contra libmpcdec, en 14 archivos |
+| Speex | 95 a 109 dB contra libspeex, en todos los modos |
+| AMR, banda estrecha | Idéntico a opencore-amr en las 8 velocidades, también con pausas, pérdidas y daños |
+| AMR, banda ancha | Idéntico, salvo donde el original se equivoca (abajo) |
+| ADPCM | MS, igual que ffmpeg; IMA, igual que `audioop` de Python |
+| Matroska | Los mismos paquetes que ffprobe en 10 archivos, y 3000 saltos, todos al paquete exacto |
+| Basura al azar | Más de 4 millones de tramas de AMR y 32 000 de DTS, sin `panic` |
+
+Velocidad en un servidor de 2,1 GHz con un hilo, aproximada: AC-3 5.1, 200 veces el tiempo real; E-AC-3 7.1, 110; Musepack,
+130; Speex, 430; AMR-WB, 240.
+
+En un teléfono (Motorola Edge 60 Fusion, 24 dic 2026), dentro del motor de Nepantla: DTS, 65 a 91; DTS-HD 7.1, 40; AC-3 5.1, 110;
+E-AC-3 7.1, 64; Musepack, 208 a 230; Speex, 280; AMR, 830. No se cortan, y Andrew dice que suenan bien.
+
+### Volver a armar las comparaciones
+
+Los programas de comparación no están en el repo. Se compilan de las fuentes originales:
+
+- **Musepack:** `libmpc_0.1~r495.orig.tar.gz` (archivo de Ubuntu); de ahí salen el decodificador y `mpcenc`.
+- **Speex:** `speex-1.2.1.tar.gz` (downloads.xiph.org), en coma flotante (`FLOATING_POINT`, `USE_SMALLFT`).
+- **AMR:** `opencore-amr_0.1.6.orig.tar.gz`, y `vo-amrwbenc_0.1.3` para codificar banda ancha (archivo de Ubuntu). El
+  original borra los 3 bits bajos (2 en banda ancha): compara con esa máscara. Para la banda ancha hay que corregir antes sus
+  fallos.
+- **Muestras:** `fate-suite.ffmpeg.org` (`ac3`, `eac3`, `dts`, `dts/dcadec-suite`, `amrnb`, `amrwb`, `musepack`, `speex`,
+  `aac`) y `samples.ffmpeg.org/A-codecs`.
+
+## Pendientes
+
+### De la librería, por importancia
+
+1. **AMR dentro de 3GP o MP4**, que es como graban algunos teléfonos, y como vienen los `.awb` de FFmpeg. `amr::Decoder` ya
+   sirve; falta quien lea los paquetes: `mp4` solo lee la lista de edición, y Symphonia no reconoce `samr` ni `sawb`.
+   Nepantla dice «no tiene pista de audio».
+2. **DTS, lo que suena solo con su núcleo:** DTS-ES, 96/24, High Resolution, y Master Audio a más frecuencia que su núcleo.
+   DTS Express no suena. Está en la norma (apartados 6 y 9). DTS-HD de más de 24 bits o con grupos de canales distintos,
+   tampoco.
+3. **DTS-HD con núcleo no es bit a bit:** falta la aritmética entera del núcleo y el filtro del LFE, que la norma no da.
+4. **E-AC-3 sin comprobar:** acople mejorado, inversión de fase y deltas de asignación de bits. Siguen la norma, pero no
+   apareció ningún archivo que los use. No está el arreglo del ruido antes de los golpes (E.2.7), que es opcional. De Atmos
+   suena la mezcla, no los objetos.
+5. **Matroska:** no lee etiquetas ni carátulas, y no descomprime pistas en zlib (`Track::encoded`).
+6. **AC-3 dentro de un WAV** (IEC 61937): no se reconoce ni se probó.
+7. **Pruebas que faltan:** el detector de HE-AAC solo tiene tramas sintéticas en el repo (con archivos reales se probó en
+    local); en 32 bits compila, y las pruebas no se han corrido.
+8. **Un solo ejemplo** (`examples/decode.rs`), y no abre contenedores.
+
+### De Nepantla, relacionados
+
+- **HE-AAC:** en un teléfono suena bien con el decodificador de Android. Los MP4 con `program config element` no abren (límite de
+  Symphonia).
+- **Textos de licencia.** «Ver licencias» en Acerca de dice «Próximamente». BSD y Apache piden que su texto acompañe a la
+  app, y la MPL, decir dónde está el código: hay que ponerlo antes de repartirla. Están en `LICENSES/`.
+- **MKA hechos con ffmpeg:** no salen el título, el álbum ni la carátula, y el artista aparece como artista del álbum. Ya
+  pasaba antes.
+- **DST:** hace falta una copia legítima de la norma (ISO/IEC 14496-3, parte 10). Andrew la busca en una biblioteca. Los detalles, en
+  `docs/ESTADO-codecs.md` de Nepantla. Ojo: `dst-decoder` y `sacd-rs` dicen Apache 2.0, pero vienen de `sacd-ripper`.
+- **ISO de SACD:** `sacd` ya la lee. Falta DST, y ver discos con títulos en japonés, con multicanal sin comprimir y de 4 u 8 GB enteros.
+- **WMA:** no es viable sin FFmpeg, porque no hay norma pública.
+- **Pistas virtuales** (`.cue` e índice de la ISO): bloque final, cuando la interfaz esté en `main`.
+- **Licencia de Nepantla:** sin escoger. libsoxr es LGPL 2.1 y pone condiciones al repartir la app.
+
+## Qué falló y qué enseñó
+
+**De las normas**
+- `pdftotext` pierde raíces, signos y exponentes. Un √2 perdido dejó el E-AC-3 3 dB más fuerte. **Las fórmulas se miran en la
+  página, como imagen.**
+- La norma de DTS tiene erratas: un libro de códigos (D129) repite el nivel 37 donde va −37, a otro (D65) le faltan ±31 y
+  ±32, que están en la V1.3.1, y «24» es 2⁴ en D.10.2. Se detecta sumando los códigos: la suma de Kraft tiene que dar 1.
+- El DTS-HD con núcleo va en este orden: se deshace la mezcla, se recorta y al final se suma el residuo.
+
+**De las bibliotecas originales**
+- opencore-amr, en banda ancha: tras una trama perdida enmudece, promedia la energía de las pausas entre 8 en vez de 4, y
+  algunos números se desbordan. Se siguió 3GPP TS 26.191 (6.2.3).
+- ffmpeg 6.1.1 redondea el ADPCM de la IMA de otra forma, falla en un caso de AC-3 con bloques cortos, y con `-bitexact`
+  decodifica DTS en enteros. No es la verdad absoluta: ante una diferencia, busca una tercera referencia.
+- libmpc trae una cabecera LGPL (`minimax.h`) y un `crc32.c` sin licencia clara. No se portaron.
+
+**Nuestros**
+- El detector de HE-AAC pasaba sus pruebas y fallaba en 4 archivos reales: el relleno puede llevar cualquier cosa. **Prueba
+  con archivos de otros codificadores antes de darlo por bueno.**
+- AMR sonaba con otro volumen al saltar justo después de una pausa: el decodificador recuerda la voz de antes.
+- En Matroska en vivo con video, 5 de 400 saltos caían un paquete tarde: el bueno estaba al final del grupo anterior.
+- Al quitar el fork, un MKA cortado perdía sus etiquetas, y ninguna prueba lo notaba. De ahí salió `without_packets()`.
+- Matroska redondea a milisegundos: el retardo del AC-3 (256 muestras) se pone exacto, no se lee de ahí.
+- Un MP4 roto a propósito acababa con la pila, porque sus cajas se leían por recursión y sin tope: eso no es un `panic`, no se
+  atrapa y cierra el programa. **Lo que baja por recursión lleva un tope.** Los datos basura al azar no lo encontraron.
+- Un `.ac3` que cambiaba de canales a la mitad daba tramas con otros canales, y quien lo usaba las leía mal. Ahora salen siempre
+  los mismos (`AudioBuffer::rearrange`), y el lector nota que las tramas cambian de tamaño.
+- GitHub estuvo en rojo desde el primer commit y no se miró: un `clippy` más nuevo se quejaba. Por eso el estilo va con una
+  versión fija. **Mira GitHub después de cada push.**
+- `4b935c5` se subió con una prueba en rojo, por encadenar comandos. Lo corrige `54d3ebe`.
+
+## Procedencia
+
+Para que quien siga pueda decir con certeza de dónde salió todo:
+
+- **AC-3 y DTS:** desde las normas. No se usó código de otros decodificadores.
+- **Matroska y los demás lectores** (`mp4`, `mpeg`, `pcm`, `ogg`, `adpcm`, `aac`): desde las normas y los formatos publicados. Se
+  leyó el código de Symphonia y de su fork (MPL-2.0, la misma licencia) para que Nepantla se comportara igual; no se copió.
+- **Qué se abrió de FFmpeg:** al medir cuánto pesaría, antes de escribir nada, se compiló como programa y se vieron su
+  `configure`, los encabezados de licencia de `dstdec.c` y `sacddec.c`, y unas 40 líneas sueltas de búsquedas en `dstdec.c`,
+  `dcadec.c` y `ac3dec.c`. Ningún algoritmo. No hay que abrir más.
+- **Crates:** de `dst-decoder` (Apache 2.0) se vieron unas 120 líneas de su interfaz, y se ejecutó para medir su velocidad;
+  de `sacd-rs` (Apache 2.0), los nombres de las estructuras del disco. Quien escriba DST o SACD debe saberlo. De otros
+  (`oxideav-aac`, `-ac3`, `-speex`, `-musepack`, `-wma`), su README.
+- **Las tablas de D.10 (DTS)** están medidas (24 dic 2026, decisión de Andrew): `tools/measure_dts.py` escribe archivos DTS
+  con cada entrada, los pasa por ffmpeg como programa aparte y saca los números del sonido. No se abrió su código. Salieron
+  idénticas a las de `oxideav-dts` (MIT), que solo se usaron para comparar, en local; de ese crate se leyeron su README y el
+  inicio de su archivo de tablas. `dcadec` y las tablas de FFmpeg son LGPL: se propuso portarlas y se descartó.
+- **`sacd`:** deducido de los datos de dos discos (24 dic 2026): el de Andrew, en DST, y `sacd.iso` de la colección de FFmpeg, con el
+  estéreo sin comprimir. Antes se habían visto la cabecera de `sacddec.c` de FFmpeg (LGPL), con su comentario general, y unas 40 líneas
+  sueltas de `sacd-rs` (nombres de las marcas y tamaños de bloque). Ningún algoritmo. La única especificación encontrada está
+  marcada «Confidencial» por Philips: se vieron su portada y algunos resultados de búsqueda, y se descartó. No usarla.
+- Quien escribió esto es un modelo de IA, y no puede asegurar que en su entrenamiento no hubiera código parecido.
+
+**Patentes** (de foros y noticias; no es consejo legal): AC-3, vencidas en 2017; E-AC-3, parece que en enero de 2026; el
+núcleo de DTS, vencidas por cálculo de fechas; DTS-HD, quizá hasta febrero de 2027; HE-AAC, probablemente vigentes, y por eso
+lo decodifica Android.
+
+## Propuestas
+
+Ninguna está aprobada: hay que preguntar antes de empezarlas.
+
+1. **Que `mp4` entregue paquetes.** Resolvería AMR en 3GP, y quizá los HE-AAC que Symphonia no abre.
+2. **Etiquetas y carátula en `matroska`**, para arreglar los MKA de ffmpeg en Nepantla.
+3. **Publicar la 0.1.0:** con el PR a `main` unido, etiqueta y registro de cambios. Después, crates.io.
+4. **Más ejemplos:** sacar una pista de un MKA y decodificarla, y saltar a un punto.
+5. **Prueba con datos basura más larga en GitHub**, una vez por semana, y las pruebas en 32 bits.
+6. **Medir en un teléfono** cuánta batería gasta cada formato. Cuánto tarda ya está medido (arriba).
+7. **Las extensiones de DTS** (96/24, ES, High Resolution, Express), solo si alguien tiene archivos así. Express está entero en la norma
+   (apartado 9); para unir las bandas de 192 kHz, la norma no da el filtro.

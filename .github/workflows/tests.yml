@@ -1,0 +1,39 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+env:
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test
+      - run: cargo +stable doc --no-deps
+
+  # A fixed version, because each new one has new opinions about the style
+  style:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install 1.100 --profile minimal --component clippy,rustfmt
+      - run: cargo +1.100 fmt --check
+      - run: cargo +1.100 clippy --all-targets
+      - run: |
+          for format in aac ac3 adpcm amr dts matroska mp4 mpeg musepack ogg pcm sacd speex; do
+            cargo +1.100 clippy --all-targets --no-default-features --features $format
+          done
+
+  # The oldest Rust that Cargo.toml promises
+  oldest-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install 1.80 --profile minimal
+      - run: cargo +1.80 build
