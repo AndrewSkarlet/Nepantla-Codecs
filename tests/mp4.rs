@@ -102,3 +102,22 @@ fn what_is_not_right_is_an_error_and_never_a_panic() {
         }
     }
 }
+
+/// Boxes inside boxes with no end used to take all the stack, and that closes the program
+#[test]
+fn boxes_can_not_go_down_without_end() {
+    for kind in [b"mdia", b"edts", b"minf", b"stbl"] {
+        let mut data = Vec::new();
+        for _ in 0..200_000 {
+            data.extend((0u32).to_be_bytes()); // Until the end of the one it is in
+            data.extend(kind);
+        }
+        let mut whole = [&8u32.to_be_bytes()[..], b"ftyp"].concat();
+        for (kind, more) in [(b"moov", 8), (b"trak", 0)] {
+            whole.extend((data.len() as u32 + 8 + more).to_be_bytes());
+            whole.extend(kind);
+        }
+        whole.extend(&data);
+        assert_eq!(only(&whole), Track::default());
+    }
+}

@@ -97,7 +97,7 @@ pub fn tracks<R: Read + Seek>(reader: R) -> Result<Vec<Track>> {
             b"mvhd" => movie_timescale = times(source.bytes(start, 32)?)?.0,
             b"trak" => {
                 let mut track = Track::default();
-                read_track(&mut source, start, end, &mut track)?;
+                read_track(&mut source, start, end, &mut track, 3)?;
                 tracks.push(track);
             }
             _ => {}
@@ -107,12 +107,20 @@ pub fn tracks<R: Read + Seek>(reader: R) -> Result<Vec<Track>> {
     Ok(tracks)
 }
 
-fn read_track<R: Read + Seek>(source: &mut Source<R>, start: u64, end: u64, track: &mut Track) -> Result<()> {
+/// `levels`: how much further down it goes. What is wanted is three below the track (`mdia`, `minf`, `stbl`), and a wrong file
+/// can go down until there is no stack
+fn read_track<R: Read + Seek>(
+    source: &mut Source<R>,
+    start: u64,
+    end: u64,
+    track: &mut Track,
+    levels: u32,
+) -> Result<()> {
     let inside: Vec<_> = boxes(source, start, end).collect::<Result<_>>()?;
     for (kind, start, end) in inside {
         match &kind {
             // The ones that only have others inside
-            b"edts" | b"mdia" | b"minf" | b"stbl" => read_track(source, start, end, track)?,
+            b"edts" | b"mdia" | b"minf" | b"stbl" if levels > 0 => read_track(source, start, end, track, levels - 1)?,
             b"tkhd" => {
                 let data = source.bytes(start, 24)?;
                 track.id = number(data, if data.first() == Some(&1) { 20 } else { 12 })?;
