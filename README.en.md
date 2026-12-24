@@ -67,6 +67,13 @@ To listen to a file as a WAV:
 cargo run --release --example decode -- song.ac3 song.wav
 ```
 
+To know whether all of a Super Audio CD can be decoded, or to save a part as `.dff` (here, 30 seconds from second 60):
+
+```sh
+cargo run --release --example sacd -- disc.iso
+cargo run --release --example sacd -- disc.iso part.dff 60 30
+```
+
 ## Good to know
 
 - **Dynamic range.** Files can ask for the loud parts to be lower and the quiet ones louder. It is applied, because the

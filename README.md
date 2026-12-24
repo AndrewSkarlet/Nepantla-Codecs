@@ -57,6 +57,13 @@ Para escuchar un archivo convertido a WAV:
 cargo run --release --example decode -- cancion.ac3 cancion.wav
 ```
 
+Para saber si un Super Audio CD se decodifica entero, o guardar una parte como `.dff` (aquí, 30 segundos desde el 60):
+
+```sh
+cargo run --release --example sacd -- disco.iso
+cargo run --release --example sacd -- disco.iso parte.dff 60 30
+```
+
 ## Lo que conviene saber
 
 - **Rango dinámico.** Los archivos pueden traer una compresión que baja lo fuerte y sube lo suave. Se aplica, porque es

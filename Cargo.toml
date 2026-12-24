@@ -46,6 +46,10 @@ speex = ["ogg"]
 name = "decode"
 required-features = ["ac3", "adpcm", "amr", "dts", "musepack", "speex"]
 
+[[example]]
+name = "sacd"
+required-features = ["dst", "sacd"]
+
 [[test]]
 name = "ac3"
 required-features = ["ac3"]

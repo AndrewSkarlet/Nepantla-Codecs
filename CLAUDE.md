@@ -157,11 +157,12 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 6. **AC-3 dentro de un WAV** (IEC 61937): no se reconoce ni se probó.
 7. **Pruebas que faltan:** el detector de HE-AAC solo tiene tramas sintéticas en el repo (con archivos reales se probó en
     local); en 32 bits compila, y las pruebas no se han corrido.
-8. **DST, para abrir discos** (`src/dst.rs`, en `adrcldev/bold-maxwell-h5fwkq`). **Falta probarlo con el disco de Andrew**, y medirlo en un teléfono:
+8. **DST, para abrir discos** (`src/dst.rs`, en `adrcldev/bold-maxwell-h5fwkq`). **Falta probarlo con el disco de Andrew**, con el
+   ejemplo `sacd`, y medirlo en un teléfono:
    en el servidor va a 8 veces el tiempo real. Las tablas de una entrada dan `Unsupported`: las notas dicen que valen 128 y no se escriben, y
    ffmpeg 6.1.1 les lee una bandera y un valor. Los segmentos también, y ffmpeg tampoco los lee. La trama sin comprimir sigue las notas, sin
    comprobar: ffmpeg 6.1.1 la lee mal.
-9. **Un solo ejemplo** (`examples/decode.rs`), y no abre contenedores.
+9. **Pocos ejemplos:** `decode` no abre contenedores; `sacd` comprueba un disco o guarda una parte en `.dff`.
 
 ### De Nepantla, relacionados
 
@@ -234,8 +235,9 @@ Para que quien siga pueda decir con certeza de dónde salió todo:
   marcada «Confidencial» por Philips: se vieron su portada y algunos resultados de búsqueda, y se descartó. No usarla.
 - **`dst`** (24 dic 2026): la norma no se le dio a la IA, porque parece que las condiciones de la ISO no lo permiten; no se pudieron abrir para
   confirmarlo. Andrew la leyó y contestó un cuestionario. De la muestra pública de la enmienda 6 se leyeron los apartados 10.3.2 a 10.4.4. La
-  cabecera sale de la patente US 6,348,879, vencida. Las segundas notas, sobre lo comprimido, parecen pasadas por otra IA y se contradicen:
-  de ahí salieron las constantes y el redondeo, y se midió con ffmpeg cuáles eran, entre todas las combinaciones de las notas. El decodificador aritmético, el índice de la tabla, el historial inicial y el bit extra están
+  cabecera sale de la patente US 6,348,879, vencida. Las notas son los apuntes de Andrew, ordenados con ayuda de otra IA, y tenían
+  partes que se contradecían. De las segundas, sobre lo comprimido, salieron las constantes y el redondeo, y se midió con ffmpeg cuáles eran,
+  entre todas las combinaciones que decían. El decodificador aritmético, el índice de la tabla, el historial inicial y el bit extra están
   medidos con `dst-64fs44-2ch.dff` y `2ch-dsd_5ch-dst.iso`, de la colección de FFmpeg, y con ffmpeg como programa aparte. No se abrió código. La IA
   probó antes que otros los valores que recordaba (12 bits, desplazamiento de 3), y quedaron porque dan los bits exactos.
 - Quien escribió esto es un modelo de IA, y no puede asegurar que en su entrenamiento no hubiera código parecido.
