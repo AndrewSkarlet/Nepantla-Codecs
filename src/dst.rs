@@ -4,7 +4,7 @@
 
 //! DST (Direct Stream Transfer), the compression without loss of the Super Audio CD: one-bit audio goes in and comes out.
 //!
-//! **Not finished.** The frames with segments, or with a table of only one entry, give [`Error::Unsupported`].
+//! The frames with segments, or with a table of only one entry, give [`Error::Unsupported`].
 //!
 //! The standard is ISO/IEC 14496-3, subpart 10, and this was not written with it at hand. The sources are the notes of
 //! someone who read it, the patent US 6,348,879 (expired), which describes the head of a frame, and the frames of two files.

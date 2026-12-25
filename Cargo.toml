@@ -21,7 +21,7 @@ ac3 = []
 adpcm = []
 # AMR and AMR-WB. Under the Apache License 2.0 of the library it comes from
 amr = []
-# DST, the compression of the Super Audio CD. Not finished: some of its frames are not decoded
+# DST, the compression of the Super Audio CD. Some of its options are not decoded
 dst = []
 # DTS (Coherent Acoustics) and DTS-HD Master Audio
 dts = []

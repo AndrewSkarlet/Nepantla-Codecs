@@ -69,7 +69,7 @@ borra, y un fallo que enseñe algo se anota.
 | `pcm` (AIFF y CAF) | — | Sí, solo si están cortados |
 | `ogg` (última página entera) | — | Sí, solo si están cortados |
 | `sacd` (ISO de Super Audio CD, sin decodificar DST) | Deducido de dos discos | Sí: como una sola canción, si no trae DST |
-| `dst` (compresión del SACD, **sin terminar**) | Notas de la norma, patente US 6,348,879 y medido en dos archivos | No |
+| `dst` (compresión del SACD) | Notas de la norma, patente US 6,348,879 y medido en dos archivos | Todavía no (pendiente 8) |
 | `aac` (detecta HE-AAC; no decodifica) | — | Sí. El HE-AAC lo decodifica Android |
 
 `matroska`, `mpeg`, `mp4`, `pcm`, `ogg`, `aac` y `adpcm` reemplazan los 13 parches de Symphonia: Nepantla usa ya la 0.6.1 publicada, sin fork. Nepantla
@@ -118,14 +118,15 @@ mira el código de salida.
 | AMR, banda ancha | Idéntico, salvo donde el original se equivoca (abajo) |
 | ADPCM | MS, igual que ffmpeg; IMA, igual que `audioop` de Python |
 | Matroska | Los mismos paquetes que ffprobe en 10 archivos, y 3000 saltos, todos al paquete exacto |
-| DST | 85 tramas de dos archivos (2 y 5 canales) y una propia: lo mismo que ffmpeg al pasarlas a PCM |
+| DST | 85 tramas de dos archivos (2 y 5 canales) y una propia: lo mismo que ffmpeg al pasarlas a PCM. El disco de Andrew entero, 563 964 tramas en estéreo y 5.1, sin errores, y 30 s oídos sin cortes |
 | Basura al azar | Más de 4 millones de tramas de AMR y 32 000 de DTS, sin `panic` |
 
 Velocidad en un servidor de 2,1 GHz con un hilo, aproximada: AC-3 5.1, 200 veces el tiempo real; E-AC-3 7.1, 110; Musepack,
 130; Speex, 430; AMR-WB, 240; DST, 17 en estéreo y 8 en 5.0.
 
 En un teléfono (Motorola Edge 60 Fusion, 24 dic 2026), dentro del motor de Nepantla: DTS, 65 a 91; DTS-HD 7.1, 40; AC-3 5.1, 110;
-E-AC-3 7.1, 64; Musepack, 208 a 230; Speex, 280; AMR, 830. No se cortan, y Andrew dice que suenan bien.
+E-AC-3 7.1, 64; Musepack, 208 a 230; Speex, 280; AMR, 830. No se cortan, y Andrew dice que suenan bien. DST, fuera de la app, en Termux y con todos
+los núcleos (25 dic 2026): 38 a 46 en estéreo y 14 en 5.1.
 
 ### Volver a armar las comparaciones
 
@@ -157,11 +158,9 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 6. **AC-3 dentro de un WAV** (IEC 61937): no se reconoce ni se probó.
 7. **Pruebas que faltan:** el detector de HE-AAC solo tiene tramas sintéticas en el repo (con archivos reales se probó en
     local); en 32 bits compila, y las pruebas no se han corrido.
-8. **DST, para abrir discos** (`src/dst.rs`, en `adrcldev/bold-maxwell-h5fwkq`). Con el disco de Andrew, en su teléfono, con el ejemplo `sacd`
-   (25 dic 2026): se decodificó el 99,4 % de las tramas, en estéreo y en 5.1, y ninguna dio `Unsupported`. Las demás daban `Truncated` porque el
-   margen al final era de 16 bits, medido en dos archivos; ahora es de 64. **Falta repetirlo, y oírlo.** Las tablas de una entrada dan
+8. **DST, lo que falta** (`src/dst.rs`, en `adrcldev/bold-maxwell-h5fwkq`): usarlo en Nepantla, y probar más discos. Las tablas de una entrada dan
    `Unsupported`: las notas dicen que valen 128 y no se escriben, y ffmpeg 6.1.1 les lee una bandera y un valor. Los segmentos también, y ffmpeg
-   tampoco los lee. La trama sin comprimir sigue las notas, sin comprobar: ffmpeg 6.1.1 la lee mal.
+   tampoco los lee. El disco de Andrew no usa ninguno de los dos. La trama sin comprimir sigue las notas, sin comprobar: ffmpeg 6.1.1 la lee mal.
 9. **Pocos ejemplos:** `decode` no abre contenedores; `sacd` comprueba un disco o guarda una parte en `.dff`.
 
 ### De Nepantla, relacionados
@@ -174,7 +173,7 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
   pasaba antes.
 - **DST:** Andrew ya leyó la norma (ISO/IEC 14496-3:2019, subparte 10) en una biblioteca y pasó notas con sus palabras (pendiente 8). Los detalles, en
   `docs/ESTADO-codecs.md` de Nepantla. Ojo: `dst-decoder` y `sacd-rs` dicen Apache 2.0, pero vienen de `sacd-ripper`.
-- **ISO de SACD:** `sacd` ya la lee. Falta DST, y ver discos con títulos en japonés, con multicanal sin comprimir y de 4 u 8 GB enteros.
+- **ISO de SACD:** `sacd` ya la lee. Falta usar DST en la app, y ver discos con títulos en japonés, con multicanal sin comprimir y de 4 u 8 GB enteros.
 - **WMA:** no es viable sin FFmpeg, porque no hay norma pública.
 - **Pistas virtuales** (`.cue` e índice de la ISO): bloque final, cuando la interfaz esté en `main`.
 - **Licencia de Nepantla:** sin escoger. libsoxr es LGPL 2.1 y pone condiciones al repartir la app.
@@ -196,6 +195,8 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 - libmpc trae una cabecera LGPL (`minimax.h`) y un `crc32.c` sin licencia clara. No se portaron.
 
 **Nuestros**
+- El margen al final de una trama de DST se midió con dos archivos, y el 0,6 % de un disco comercial no cabía: se oía como detalles que faltaban.
+  **Un límite medido en pocos archivos se pone holgado**, y se busca otra señal para lo dañado.
 - En DST, las notas de la norma traían varios datos que no eran (el índice de la tabla, el ancho del decodificador aritmético, el bit extra). **Los
   apuntes se prueban con tramas reales antes de darlos por buenos**, y una prueba con lo que esos archivos no usan encontró otro más.
 - El detector de HE-AAC pasaba sus pruebas y fallaba en 4 archivos reales: el relleno puede llevar cualquier cosa. **Prueba
