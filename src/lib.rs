@@ -44,6 +44,8 @@ pub mod amr;
 pub mod dst;
 #[cfg(feature = "dts")]
 pub mod dts;
+#[cfg(feature = "flac")]
+pub mod flac;
 #[cfg(feature = "matroska")]
 pub mod matroska;
 #[cfg(feature = "mp4")]

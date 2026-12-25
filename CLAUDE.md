@@ -66,8 +66,9 @@ borra, y un fallo que enseñe algo se anota.
 | `matroska` | RFC 9559 y RFC 8794 | Sí. Las etiquetas las lee Symphonia, de `without_packets()` |
 | `mpeg` (tramas de MP1, MP2 y MP3; no decodifica) | — | Sí, en los que no dicen cuánto duran |
 | `mp4` (lista de edición) | — | Sí |
-| `pcm` (AIFF y CAF) | — | Sí, solo si están cortados |
-| `ogg` (última página entera) | — | Sí, solo si están cortados |
+| `pcm` (AIFF, CAF y RF64) | — | Sí: RF64, y los otros solo si están cortados |
+| `flac` (tramas, de hasta 32 bits) | RFC 9639 | Sí, solo en los de 32 bits: lo demás, Symphonia |
+| `ogg` (última página entera, y canciones pegadas) | — | Sí, en los cortados y en los encadenados |
 | `sacd` (ISO de Super Audio CD) | Deducido de dos discos | Sí: como una sola canción |
 | `dst` (compresión del SACD) | Notas de la norma, patente US 6,348,879 y medido en dos archivos | Sí, en las ISO de SACD (rama `motor/0.33.0`); en `.dff`, no |
 | `aac` (detecta HE-AAC; no decodifica) | — | Sí. El HE-AAC lo decodifica Android |
@@ -85,14 +86,14 @@ export RUSTFLAGS='-D warnings' RUSTDOCFLAGS='-D warnings'
 cargo +1.100 fmt --check
 cargo +1.100 test
 cargo +1.100 clippy --all-targets
-for f in aac ac3 adpcm amr dst dts matroska mp4 mpeg musepack ogg pcm sacd speex; do
+for f in aac ac3 adpcm amr dst dts flac matroska mp4 mpeg musepack ogg pcm sacd speex; do
   cargo +1.100 clippy --all-targets --no-default-features --features $f
 done
 cargo +1.100 doc --no-deps
 cargo +1.80 build
 ```
 
-**98 pruebas y 13 ejemplos de la documentación, 0 fallos.** No encadenes el push con `;` detrás de las pruebas: usa `&&`, o
+**104 pruebas y 14 ejemplos de la documentación, 0 fallos.** No encadenes el push con `;` detrás de las pruebas: usa `&&`, o
 mira el código de salida.
 
 - **Archivos de prueba.** Solo tonos y ruido generados, en `tests/<formato>/`, con un README que dice cómo se hicieron. Las
@@ -117,7 +118,8 @@ mira el código de salida.
 | AMR, banda estrecha | Idéntico a opencore-amr en las 8 velocidades, también con pausas, pérdidas y daños |
 | AMR, banda ancha | Idéntico, salvo donde el original se equivoca (abajo) |
 | ADPCM | MS, igual que ffmpeg; IMA, igual que `audioop` de Python |
-| Matroska | Los mismos paquetes que ffprobe en 10 archivos, y 3000 saltos, todos al paquete exacto |
+| Matroska | Los mismos paquetes que ffprobe en 10 archivos, y 3000 saltos, todos al paquete exacto. 100 000 archivos dañados y 300 000 saltos en ellos, 1 ms como mucho cada uno |
+| FLAC | La MD5 del archivo, en 32 bits con los canales juntos de las tres formas (ffmpeg y el codificador de referencia) |
 | DST | 85 tramas de dos archivos (2 y 5 canales) y una propia: lo mismo que ffmpeg al pasarlas a PCM. El disco de Andrew entero, 563 964 tramas en estéreo y 5.1, sin errores, y 30 s oídos sin cortes; sus primeros 110 s, idénticos a ffmpeg en 77 982 912 muestras |
 | Basura al azar | Más de 4 millones de tramas de AMR y 32 000 de DTS, sin `panic` |
 
@@ -195,6 +197,8 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 - libmpc trae una cabecera LGPL (`minimax.h`) y un `crc32.c` sin licencia clara. No se portaron.
 
 **Nuestros**
+- En Matroska, un grupo dañado que decía terminar antes de su propia marca hacía que la búsqueda volviera atrás sin fin. La prueba de basura buscaba una sola
+  vez por archivo y no lo encontró. **Lo que avanza por lo que dice el archivo comprueba que de verdad avanza.**
 - El margen al final de una trama de DST se midió con dos archivos, y el 0,6 % de un disco comercial no cabía: se oía como detalles que faltaban.
   **Un límite medido en pocos archivos se pone holgado**, y se busca otra señal para lo dañado.
 - En DST, las notas de la norma traían varios datos que no eran (el índice de la tabla, el ancho del decodificador aritmético, el bit extra). **Los

@@ -26,9 +26,10 @@ Y lo que hace falta de algunos contenedores y formatos que ya decodifican otros:
 | `aac` | Saber si un AAC es en realidad HE-AAC, que muchos archivos no lo dicen |
 | `matroska` | Las pistas y los paquetes de un MKA, MKV o WebM, con saltos exactos, con índice o sin él, y también cortado |
 | `mp4` | Lo que el codificador agregó al principio y al final de un M4A (su lista de edición), para que no haya cortes entre canciones |
-| `mpeg` | Las tramas de un MP1, MP2 o MP3 y lo que dura de verdad, aunque no lo diga (VBR sin `Xing`) |
-| `ogg` | Dónde termina la última página entera de un Ogg cortado |
-| `pcm` | Dónde están las muestras de un AIFF o un CAF, también si está cortado |
+| `mpeg` | Las tramas de un MP1, MP2 o MP3 y lo que dura de verdad, aunque no lo diga (VBR sin `Xing`) o lo diga mal (varios archivos pegados) |
+| `flac` | Las tramas de FLAC, de 4 a 32 bits, en enteros. También las de 32 bits con los canales juntos, que piden 33 |
+| `ogg` | Dónde termina la última página entera de un Ogg cortado, y dónde empieza cada canción si hay varias pegadas |
+| `pcm` | Dónde están las muestras de un AIFF, un CAF o un RF64 (el WAV de más de 4 GB), también si está cortado |
 | `sacd` | La imagen de un Super Audio CD (`.iso`): el disco, sus áreas, las pistas con sus títulos, y las tramas de su audio con saltos exactos. No decodifica DST: eso va en `dst` |
 | `dst` | DST, la compresión sin pérdida del Super Audio CD: de una trama salen sus bits de DSD, no `f32`. Faltan los segmentos y las tablas de una sola entrada |
 
