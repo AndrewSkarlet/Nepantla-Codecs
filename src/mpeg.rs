@@ -84,6 +84,11 @@ impl FrameHeader {
     fn goes_with(&self, other: &Self) -> bool {
         (self.layer, self.sample_rate) == (other.layer, other.sample_rate)
     }
+
+    /// Whether they are the same for who decodes them
+    fn same_kind(&self, other: &Self) -> bool {
+        self.goes_with(other) && self.channels == other.channels
+    }
 }
 
 /// How much is looked at to find a frame. There can be a lot of other things before the first one
@@ -100,6 +105,7 @@ pub struct Reader<R> {
     source: Source<R>,
     header: FrameHeader,
     counted: bool,
+    uniform: bool,
     /// Where one of each [`STEP`] frames is
     index: Vec<u64>,
     count: u64,
@@ -127,14 +133,17 @@ impl<R: Read + Seek> Reader<R> {
             at += header.size as u64;
         }
         let (mut index, mut count, start) = (Vec::new(), 0, at);
+        let mut uniform = true;
         while let Some((place, h)) = next_frame(&mut source, at, end, &header)? {
+            uniform &= place == at && h.channels == header.channels;
             if count % STEP == 0 {
                 index.push(place);
             }
             count += 1;
             at = place + h.size as u64;
         }
-        Ok(Self { source, header, counted, index, count, end, next: 0, at: start })
+        uniform &= at == end;
+        Ok(Self { source, header, counted, uniform, index, count, end, next: 0, at: start })
     }
 
     /// The header of the first frame
@@ -146,6 +155,12 @@ impl<R: Read + Seek> Reader<R> {
     /// counts the ones of the first. That frame is not given
     pub fn says_its_length(&self) -> bool {
         self.counted
+    }
+
+    /// Whether all the frames have the channels of the first one, with nothing else between them. If not, [`parts`] can tell
+    /// whether there are files of different kinds put together: here there are only the frames that go with the first one
+    pub fn is_uniform(&self) -> bool {
+        self.uniform
     }
 
     /// Samples of each channel in all the frames of the file, with the ones that the encoder added
@@ -236,6 +251,95 @@ pub fn declares_its_length<R: Read + Seek>(reader: R) -> Result<Option<bool>> {
     Ok(Some(!more_audio(&mut source, start, end, &header, &length)?))
 }
 
+/// A piece of a file whose frames are all of the same kind
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    /// Where its first frame is, which can be a `Xing`
+    pub start: u64,
+    /// Where its last frame ends
+    pub end: u64,
+    /// The header of the first frame
+    pub header: FrameHeader,
+}
+
+/// The pieces of a file made of several ones put together, if the layer, the sample rate or the channels change. Goes through
+/// all of it. The ones in a row that are of the same kind are only one piece, and so is a file with only one kind
+///
+/// A few frames of another kind in the middle are damage, and not a piece.
+pub fn parts<R: Read + Seek>(reader: R) -> Result<Vec<Part>> {
+    let mut source = Source::new(reader);
+    let mut start = 0;
+    while let Some(size) = id3v2(source.bytes(start, 10)?) {
+        start += size;
+    }
+    let end = end_of_audio(&mut source)?;
+    let (start, header) = first_frame(&mut source, start, end)?;
+    let mut parts = vec![Part { start, end: start, header }];
+    let mut at = start;
+    while at < end {
+        let part = parts.len() - 1;
+        let current = parts[part].header;
+        // The frames that follow
+        while let Ok(h) = FrameHeader::parse(source.bytes(at, 4)?) {
+            if !h.same_kind(&current) || at + h.size as u64 > end {
+                break;
+            }
+            at += h.size as u64;
+            parts[part].end = at;
+        }
+        // What is next: some more of the same, or enough of another kind
+        loop {
+            let window = source.bytes(at, WINDOW)?;
+            let Some(place) = window.windows(2).position(|w| w[0] == 0xff && w[1] & 0xe0 == 0xe0) else {
+                at += window.len().max(2) as u64 - 1;
+                if at >= end {
+                    break;
+                }
+                continue;
+            };
+            at += place as u64;
+            if let Ok(h) = FrameHeader::parse(&window[place..]) {
+                let needed = if h.same_kind(&current) { 3 } else { ANOTHER_SONG };
+                let (count, after) = run(&mut source, at, end, &h, needed)?;
+                if count == needed {
+                    if !h.same_kind(&current) {
+                        parts.push(Part { start: at, end: at, header: h });
+                    }
+                    break;
+                }
+                // Not one by one: the next can only be after the ones that were together
+                if count > 1 {
+                    at = after;
+                    continue;
+                }
+            }
+            at += 1;
+        }
+    }
+    // The only frame of a file can be cut
+    parts.retain(|part| part.start < part.end);
+    Ok(parts)
+}
+
+/// How many whole frames of a kind there are in a row from a place, up to a number of them, and where the last one ends
+fn run<R: Read + Seek>(
+    source: &mut Source<R>,
+    mut at: u64,
+    end: u64,
+    like: &FrameHeader,
+    most: u64,
+) -> Result<(u64, u64)> {
+    let mut count = 0;
+    while count < most {
+        match FrameHeader::parse(source.bytes(at, 4)?) {
+            Ok(h) if h.same_kind(like) && at + h.size as u64 <= end => at += h.size as u64,
+            _ => break,
+        }
+        count += 1;
+    }
+    Ok((count, at))
+}
+
 /// How many frames there have to be after the end that the first one says, for them to be of another song: what is written
 /// there can be a little wrong
 const ANOTHER_SONG: u64 = 32;
@@ -254,9 +358,10 @@ fn more_audio<R: Read + Seek>(
     if after + ANOTHER_SONG * header.size as u64 >= end {
         return Ok(false);
     }
-    // There can be anything there, as an image: it has to have frames, after the tags of the next file
+    // There can be anything there, as an image: it has to have frames, after the tags of the next file. They can be of
+    // another kind
     match first_frame(source, after, end) {
-        Ok((at, found)) => Ok(found.goes_with(header) && at + ANOTHER_SONG * found.size as u64 <= end),
+        Ok((at, found)) => Ok(at + ANOTHER_SONG * found.size as u64 <= end),
         Err(Error::Invalid(_)) => Ok(false),
         Err(e) => Err(e),
     }

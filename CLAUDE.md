@@ -64,7 +64,7 @@ borra, y un fallo que enseñe algo se anota.
 | `amr` (banda estrecha y ancha) | opencore-amr 0.1.6, Apache 2.0 | Sí, en `.amr` y `.awb`; dentro de 3GP, no (pendiente 1) |
 | `adpcm` (IMA y Microsoft, en WAV) | Microsoft, *Multimedia Data Standards Update* | Sí |
 | `matroska` | RFC 9559 y RFC 8794 | Sí. Las etiquetas las lee Symphonia, de `without_packets()` |
-| `mpeg` (tramas de MP1, MP2 y MP3; no decodifica) | — | Sí, en los que no dicen cuánto duran |
+| `mpeg` (tramas de MP1, MP2 y MP3; no decodifica) | — | Sí, en los que no dicen cuánto duran, y para separar los pegados de distinto formato (`parts`) |
 | `mp4` (lista de edición) | — | Sí |
 | `pcm` (AIFF, CAF y RF64) | — | Sí: RF64, y los otros solo si están cortados |
 | `flac` (tramas, de hasta 32 bits) | RFC 9639 | Sí, solo en los de 32 bits: lo demás, Symphonia |
@@ -93,7 +93,7 @@ cargo +1.100 doc --no-deps
 cargo +1.80 build
 ```
 
-**104 pruebas y 14 ejemplos de la documentación, 0 fallos.** No encadenes el push con `;` detrás de las pruebas: usa `&&`, o
+**107 pruebas y 14 ejemplos de la documentación, 0 fallos.** No encadenes el push con `;` detrás de las pruebas: usa `&&`, o
 mira el código de salida.
 
 - **Archivos de prueba.** Solo tonos y ruido generados, en `tests/<formato>/`, con un README que dice cómo se hicieron. Las
@@ -204,6 +204,8 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 - En DST, las notas de la norma traían varios datos que no eran (el índice de la tabla, el ancho del decodificador aritmético, el bit extra). **Los
   apuntes se prueban con tramas reales antes de darlos por buenos**, y una prueba con lo que esos archivos no usan encontró otro más.
 - En varios MP3 pegados, la primera trama de cada uno lleva su Xing y no es audio: si se decodifica, agrega 26 ms de silencio en cada unión.
+- En `pcm`, el tamaño de un trozo se sumaba a su posición sin mirar si cabía: uno imposible volvía al principio y no acababa nunca, o anunciaba miles
+  de años de duración. **Lo que dice el archivo se suma con `checked_add`.** La prueba de basura cambia bytes sueltos, y no llegó a un tamaño así.
 - El detector de HE-AAC pasaba sus pruebas y fallaba en 4 archivos reales: el relleno puede llevar cualquier cosa. **Prueba
   con archivos de otros codificadores antes de darlo por bueno.**
 - AMR sonaba con otro volumen al saltar justo después de una pausa: el decodificador recuerda la voz de antes.

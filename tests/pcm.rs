@@ -197,7 +197,9 @@ fn an_impossible_size_is_the_end_of_the_chunks() {
 fn an_impossible_size_of_the_samples_is_until_the_end() {
     let samples: Vec<u8> = (1..=240).collect();
     let whole = look(&rf64(1, 16, None, &samples)).unwrap();
-    for (file_size, size) in [(None, 1u64 << 60), (Some(1 << 60), 1 << 60), (Some(u64::MAX), u64::MAX), (Some(400), 1 << 32)] {
+    for (file_size, size) in
+        [(None, 1u64 << 60), (Some(1 << 60), 1 << 60), (Some(u64::MAX), u64::MAX), (Some(400), 1 << 32)]
+    {
         let mut data = rf64(1, 16, None, &samples);
         if let Some(file_size) = file_size {
             data[20..28].copy_from_slice(&file_size.to_le_bytes());
