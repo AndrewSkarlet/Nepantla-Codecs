@@ -90,6 +90,18 @@ fn number(data: &[u8], at: usize) -> Option<u32> {
     data.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
 }
 
+/// The header of the chunk that starts at a place, or `None` if a whole one does not fit there. The sizes come from the
+/// file, so the place can be anywhere
+fn chunk_header<R: Read + Seek>(source: &mut Source<R>, at: u64, size: u64, length: u64) -> Result<Option<&[u8]>> {
+    if at.checked_add(size).map_or(true, |end| end > length) {
+        return Ok(None);
+    }
+    Ok(Some(source.bytes(at, size as usize)?).filter(|header| header.len() as u64 == size))
+}
+
+/// Samples that a file can say it has, in bytes, when it has fewer. A larger size is damage and not a file that is cut short
+const LARGEST_SIZE: u64 = 1 << 40;
+
 /// The rate and the frames are still to be checked
 fn checked(mut pcm: Pcm, length: u64, size: Option<u64>) -> Option<Pcm> {
     let right = pcm.sample_rate > 0 && (1..=64).contains(&pcm.channels) && [8, 16, 24, 32, 64].contains(&pcm.bits);
@@ -98,6 +110,7 @@ fn checked(mut pcm: Pcm, length: u64, size: Option<u64>) -> Option<Pcm> {
     }
     let left = length - pcm.start;
     let frame = pcm.frame_size() as u64;
+    let size = size.filter(|size| *size <= left.max(LARGEST_SIZE));
     pcm.frames = pcm.frames.min(size.unwrap_or(left) / frame);
     pcm.frames_present = pcm.frames.min(left / frame);
     Some(pcm)
@@ -106,8 +119,7 @@ fn checked(mut pcm: Pcm, length: u64, size: Option<u64>) -> Option<Pcm> {
 fn aiff<R: Read + Seek>(source: &mut Source<R>, length: u64) -> Result<Option<Pcm>> {
     let mut at = 12;
     let mut common: Option<Pcm> = None;
-    while at + 8 <= length {
-        let header = source.bytes(at, 8)?;
+    while let Some(header) = chunk_header(source, at, 8, length)? {
         let (kind, size) = (number(header, 0), number(header, 4).unwrap_or(0) as u64);
         match &kind.unwrap_or(0).to_be_bytes() {
             b"COMM" => {
@@ -163,8 +175,7 @@ fn aiff_common(data: &[u8]) -> Option<Pcm> {
 fn caf<R: Read + Seek>(source: &mut Source<R>, length: u64) -> Result<Option<Pcm>> {
     let mut at = 8;
     let mut description: Option<Pcm> = None;
-    while at + 12 <= length {
-        let header = source.bytes(at, 12)?;
+    while let Some(header) = chunk_header(source, at, 12, length)? {
         let kind = number(header, 0).unwrap_or(0);
         let size = (number(header, 4).unwrap_or(0) as u64) << 32 | number(header, 8).unwrap_or(0) as u64;
         match &kind.to_be_bytes() {
@@ -221,14 +232,15 @@ fn rf64_chunks<R: Read + Seek>(
 ) -> Result<()> {
     let little = |b: &[u8]| b.iter().rev().fold(0u64, |all, x| all << 8 | *x as u64);
     let (mut at, mut data_size, mut others) = (12, None, Vec::new());
-    while at + 8 <= length {
-        let header = source.bytes(at, 8)?;
+    while let Some(header) = chunk_header(source, at, 8, length)? {
         let (kind, short) = ([header[0], header[1], header[2], header[3]], little(&header[4..8]));
         let mut size = short;
         if &kind == b"ds64" {
             // The sizes of the file and of the samples, how many of them there are, and the sizes of other large chunks
             let table = source.bytes(at + 8, short.min(28 + 12 * 64) as usize)?;
-            data_size = table.get(8..16).map(little);
+            // The samples have to fit in the size of the file that goes with them, if it is there. If not, they go until the end
+            let whole = table.get(..8).map_or(0, little);
+            data_size = table.get(8..16).map(little).filter(|size| whole == 0 || *size <= whole.max(length));
             let count = table.get(24..28).map_or(0, little) as usize;
             others = table.get(28..).unwrap_or(&[]).chunks_exact(12).take(count).map(<[u8]>::to_vec).collect();
         } else if short == u32::MAX as u64 {
