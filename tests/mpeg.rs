@@ -4,7 +4,7 @@
 
 //! The frames of MPEG audio with the files of `tests/mpeg`, which are tones and noise made for this (see its README)
 
-use nepantla_codecs::mpeg::{declares_its_length, FrameHeader, Reader};
+use nepantla_codecs::mpeg::{declares_its_length, parts, FrameHeader, Reader};
 use nepantla_codecs::Error;
 use std::io::Cursor;
 
@@ -85,6 +85,46 @@ fn it_counts_the_frames_of_files_that_were_put_together() {
     assert!(frames(&[&one[..], &one[one.len() - 2000..]].concat()).0);
 }
 
+/// Files of different kinds put together: where each one is
+#[test]
+fn it_separates_the_parts_of_another_kind() {
+    // Without the tags at both ends of the second one. And the last one, saying that it has the other number of channels
+    let (first, info, third) = (file("vbr_22050.mp3"), file("info_44100.mp3"), file("layer2_48000.mp2"));
+    let info = info[parts(Cursor::new(&info)).unwrap()[0].start as usize..info.len() - 128].to_vec();
+    let mut other = first.clone();
+    let mut at = 0;
+    for (frame, _) in rest(&mut open(first.clone())) {
+        other[at + 3] ^= if FrameHeader::parse(&frame).unwrap().channels == 1 { 0xc0 } else { !frame[3] & 0xc0 };
+        at += frame.len();
+    }
+    let tag = [&b"ID3\x04\0\0\0\0\0\x05"[..], &[0xff; 5]].concat();
+    let pieces = [first.clone(), [&info[..], &info].concat(), [&third[..], &third].concat(), first.clone(), other];
+    for between in [&[][..], &tag, &[7; 50_000]] {
+        let (mut data, mut places) = (Vec::new(), Vec::new());
+        for piece in &pieces {
+            data.extend(between);
+            places.push((data.len() as u64, (data.len() + piece.len()) as u64));
+            data.extend(piece);
+        }
+        let found = parts(Cursor::new(&data)).unwrap();
+        assert_eq!(found.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>(), places, "{}", between.len());
+        assert!(!open(data).is_uniform());
+        for (part, piece) in found.iter().zip(&pieces) {
+            assert_eq!(part.header, FrameHeader::parse(piece).unwrap());
+        }
+    }
+    // It said how long it is, and there is another song after it, although it is of another kind
+    assert_eq!(declares_its_length(Cursor::new([&info[..], &first, &first, &first].concat())), Ok(Some(false)));
+
+    // Only one part: with only one kind, and with a few frames of another one, which are damage
+    assert!(open(first.clone()).is_uniform());
+    let few = &first[..rest(&mut open(first.clone()))[..20].iter().map(|(frame, _)| frame.len()).sum()];
+    for data in [info.clone(), [&info[..], &tag, &info].concat(), [&info[..], few, &info].concat()] {
+        let found = parts(Cursor::new(&data)).unwrap();
+        assert_eq!(found.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>(), [(0, data.len() as u64)]);
+    }
+}
+
 #[test]
 fn it_skips_what_is_not_a_frame() {
     let good = file("vbr_22050.mp3");
@@ -132,6 +172,9 @@ fn what_is_not_right_is_an_error_and_never_a_panic() {
             data[at] = next() as u8;
         }
         data.truncate(next() % (data.len() * 2));
+        let found = parts(Cursor::new(&data)).unwrap_or_default();
+        assert!(found.iter().all(|p| p.start < p.end && p.end <= data.len() as u64));
+        assert!(found.windows(2).all(|p| p[0].end <= p[1].start && p[0].header != p[1].header));
         if let Ok(mut reader) = Reader::open(Cursor::new(data)) {
             let frames = reader.frames();
             assert_eq!(rest(&mut reader).len() as u64 * reader.header().frames as u64, frames);

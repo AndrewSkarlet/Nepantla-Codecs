@@ -169,6 +169,51 @@ fn a_file_that_is_cut_has_what_is_left_of_it() {
     }
 }
 
+/// The sizes of the chunks are used to go to the next one: an impossible one ends the file, instead of going back to its start
+#[test]
+fn an_impossible_size_is_the_end_of_the_chunks() {
+    let samples: Vec<u8> = (1..=240).collect();
+    for size in [u64::MAX, u64::MAX - 7, u64::MAX - 20, i64::MAX as u64] {
+        let mut data = b"caff\0\x01\0\0free".to_vec();
+        data.extend(size.to_be_bytes());
+        data.extend([0; 64]);
+        assert_eq!(look(&data), None);
+
+        // A chunk after the samples, whose size is in the table. The rest of the file is still right
+        let mut whole = rf64(1, 16, None, &samples);
+        let places: Vec<usize> = (0..whole.len()).filter(|i| whole[*i..].starts_with(b"long")).collect();
+        whole[places[0]..places[0] + 4].copy_from_slice(b"last");
+        whole[places[1] + 4..places[1] + 8].copy_from_slice(&5u32.to_le_bytes());
+        let mut data = whole.clone();
+        data.extend(b"last\xff\xff\xff\xff");
+        data[places[0] + 4..places[0] + 12].copy_from_slice(&size.to_le_bytes());
+        assert_eq!(look(&data), look(&whole));
+        assert_eq!(without_samples(Cursor::new(&data)), without_samples(Cursor::new(&whole)));
+    }
+}
+
+/// Neither is a length of thousands of years: what counts is what there is
+#[test]
+fn an_impossible_size_of_the_samples_is_until_the_end() {
+    let samples: Vec<u8> = (1..=240).collect();
+    let whole = look(&rf64(1, 16, None, &samples)).unwrap();
+    for (file_size, size) in
+        [(None, 1u64 << 60), (Some(1 << 60), 1 << 60), (Some(u64::MAX), u64::MAX), (Some(400), 1 << 32)]
+    {
+        let mut data = rf64(1, 16, None, &samples);
+        if let Some(file_size) = file_size {
+            data[20..28].copy_from_slice(&file_size.to_le_bytes());
+        }
+        data[28..36].copy_from_slice(&size.to_le_bytes());
+        let found = look(&data).unwrap();
+        assert!(found.frames_present >= whole.frames, "{found:?}");
+        assert_eq!(found.frames, found.frames_present, "{size}");
+    }
+    let data = caf(b"lpcm", 2, 4, 2, 16, Some(1 << 60), &samples);
+    let found = look(&data).unwrap();
+    assert_eq!((found.frames, found.frames_present), (60, 60));
+}
+
 #[test]
 fn it_survives_any_data() {
     let mut random = 0x1234_5678u32;
