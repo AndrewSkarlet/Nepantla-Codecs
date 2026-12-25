@@ -4,7 +4,7 @@ Decodificadores de audio en Rust puro, hechos para [Nepantla](https://github.com
 quiera usar. Este archivo dice las reglas, cómo se prueba, qué falta, qué falló y qué se propone. Lo que ve quien usa la
 librería está en `README.md` y `README.en.md`.
 
-Estado al 24 de diciembre de 2026, en `c4b442d`, que es el que usa Nepantla 0.31.0. **Al terminar algo, actualiza aquí su fila**: un pendiente resuelto se
+Estado al 25 de diciembre de 2026. Nepantla 0.31.0 usa `c4b442d`, y la 0.33.0, `928d1af`. **Al terminar algo, actualiza aquí su fila**: un pendiente resuelto se
 borra, y un fallo que enseñe algo se anota.
 
 ## Reglas
@@ -118,7 +118,7 @@ mira el código de salida.
 | AMR, banda estrecha | Idéntico a opencore-amr en las 8 velocidades, también con pausas, pérdidas y daños |
 | AMR, banda ancha | Idéntico, salvo donde el original se equivoca (abajo) |
 | ADPCM | MS, igual que ffmpeg; IMA, igual que `audioop` de Python |
-| Matroska | Los mismos paquetes que ffprobe en 10 archivos, y 3000 saltos, todos al paquete exacto. 100 000 archivos dañados y 300 000 saltos en ellos, 1 ms como mucho cada uno |
+| Matroska | Los mismos paquetes que ffprobe en 10 archivos, y 3000 saltos, todos al paquete exacto. 100 000 archivos dañados y 540 000 saltos en ellos, 4 ms el peor |
 | FLAC | La MD5 del archivo, en 32 bits con los canales juntos de las tres formas (ffmpeg y el codificador de referencia) |
 | DST | 85 tramas de dos archivos (2 y 5 canales) y una propia: lo mismo que ffmpeg al pasarlas a PCM. El disco de Andrew entero, 563 964 tramas en estéreo y 5.1, sin errores, y 30 s oídos sin cortes; sus primeros 110 s, idénticos a ffmpeg en 77 982 912 muestras |
 | Basura al azar | Más de 4 millones de tramas de AMR y 32 000 de DTS, sin `panic` |
@@ -203,6 +203,7 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
   **Un límite medido en pocos archivos se pone holgado**, y se busca otra señal para lo dañado.
 - En DST, las notas de la norma traían varios datos que no eran (el índice de la tabla, el ancho del decodificador aritmético, el bit extra). **Los
   apuntes se prueban con tramas reales antes de darlos por buenos**, y una prueba con lo que esos archivos no usan encontró otro más.
+- En varios MP3 pegados, la primera trama de cada uno lleva su Xing y no es audio: si se decodifica, agrega 26 ms de silencio en cada unión.
 - El detector de HE-AAC pasaba sus pruebas y fallaba en 4 archivos reales: el relleno puede llevar cualquier cosa. **Prueba
   con archivos de otros codificadores antes de darlo por bueno.**
 - AMR sonaba con otro volumen al saltar justo después de una pausa: el decodificador recuerda la voz de antes.
