@@ -258,6 +258,46 @@ fn it_puts_back_what_was_stripped() {
     assert!(open(&build(&encoding(0), &blocks, false)).tracks()[1].encoded, "zlib is not here");
 }
 
+/// A cluster that says that it ends before its own time made the search go back forever
+#[test]
+fn it_seeks_in_a_file_with_damage() {
+    let good = file("pipe.mka");
+    let all = rest(&mut open(&good)).0;
+    let clusters: Vec<_> = (0..good.len() - 4).filter(|i| good[*i..].starts_with(&[0x1f, 0x43, 0xb6, 0x75])).collect();
+    assert!(clusters.len() > 2);
+    for cluster in &clusters {
+        let mut data = good.clone();
+        // Its size, in as many bytes as it had
+        let bytes = data[cluster + 4].leading_zeros() as usize + 1;
+        data[cluster + 4] = 1 << (8 - bytes);
+        data[cluster + 5..cluster + 4 + bytes].fill(0);
+        // Nothing is lost
+        assert_eq!(rest(&mut open(&data)), (all.clone(), 0));
+        for i in [0, all.len() / 3, all.len() - 1] {
+            assert_eq!(open(&data).seek(1, all[i].time), Ok(Some(all[i].time)));
+        }
+        // With a size that is too small, at least it ends
+        data[cluster + 3 + bytes] = 2;
+        for time in (0..12_000).step_by(1000) {
+            let _ = open(&data).seek(1, time);
+        }
+    }
+    // What is after the damage can be reached, with an index and without it
+    for name in ["pipe.mka", "index.mka"] {
+        let mut data = file(name);
+        let clusters: Vec<_> =
+            (0..data.len() - 4).filter(|i| data[*i..].starts_with(&[0x1f, 0x43, 0xb6, 0x75])).collect();
+        data[clusters[1] + 3000..clusters[1] + 3600].fill(0);
+        let last = &all[all.len() - 2];
+        let mut reader = open(&data);
+        assert_eq!(reader.seek(1, last.time), Ok(Some(last.time)), "{name}");
+        assert_eq!(rest(&mut reader).0, all[all.len() - 2..], "{name}");
+        let mut reader = open(&data);
+        let early = &all[3];
+        assert_eq!(reader.seek(1, early.time), Ok(Some(early.time)), "{name}");
+    }
+}
+
 #[test]
 fn what_is_not_right_is_an_error_and_never_a_panic() {
     let error = |data: &[u8]| Reader::open(Cursor::new(data)).err();
@@ -285,7 +325,10 @@ fn what_is_not_right_is_an_error_and_never_a_panic() {
             for _ in 0..2 {
                 let (packets, errors) = rest(&mut reader);
                 assert!(packets.len() < 20_000 && errors < 20_000);
-                let _ = (reader.seek(1, next() as i64 % 60_000 - 100), reader.without_packets());
+                for _ in 0..3 {
+                    let _ = reader.seek(1, next() as i64 % 60_000 - 100);
+                }
+                let _ = reader.without_packets();
             }
         }
     }
