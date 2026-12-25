@@ -12,7 +12,7 @@ categories = ["multimedia::audio", "multimedia::encoding"]
 exclude = ["/tools", "/.github"]
 
 [features]
-default = ["aac", "ac3", "adpcm", "amr", "dts", "matroska", "mp4", "mpeg", "musepack", "ogg", "pcm", "sacd", "speex"]
+default = ["aac", "ac3", "adpcm", "amr", "dst", "dts", "flac", "matroska", "mp4", "mpeg", "musepack", "ogg", "pcm", "sacd", "speex"]
 # Whether AAC is in fact HE-AAC, without decoding it
 aac = []
 # AC-3 (Dolby Digital) and E-AC-3 (Dolby Digital Plus)
@@ -21,8 +21,12 @@ ac3 = []
 adpcm = []
 # AMR and AMR-WB. Under the Apache License 2.0 of the library it comes from
 amr = []
+# DST, the compression of the Super Audio CD. Some of its options are not decoded
+dst = []
 # DTS (Coherent Acoustics) and DTS-HD Master Audio
 dts = []
+# FLAC frames, of up to 32 bits
+flac = []
 # The Matroska container (MKA, MKV and WebM)
 matroska = []
 # What the encoder added to the tracks of an MP4
@@ -44,6 +48,10 @@ speex = ["ogg"]
 name = "decode"
 required-features = ["ac3", "adpcm", "amr", "dts", "musepack", "speex"]
 
+[[example]]
+name = "sacd"
+required-features = ["dst", "sacd"]
+
 [[test]]
 name = "ac3"
 required-features = ["ac3"]
@@ -59,6 +67,10 @@ required-features = ["amr"]
 [[test]]
 name = "dts"
 required-features = ["dts"]
+
+[[test]]
+name = "flac"
+required-features = ["flac"]
 
 [[test]]
 name = "matroska"

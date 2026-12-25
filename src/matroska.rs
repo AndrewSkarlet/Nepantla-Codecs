@@ -189,6 +189,9 @@ mod id {
     pub const TOP: [u32; 8] = [SEEK_HEAD, INFO, TRACKS, CUES, CLUSTER, ATTACHMENTS, CHAPTERS, TAGS];
 }
 
+/// How much damage is skipped when seeking, before giving up
+const MOST_DAMAGE: usize = 1000;
+
 /// The largest thing that is read whole, other than the frames: the index of a very long file
 const LARGEST: u64 = 64 << 20;
 
@@ -544,7 +547,7 @@ impl<R: Read + Seek> Reader<R> {
         };
         if e.id == id::CLUSTER {
             self.at = e.start;
-            self.cluster = Some(Cluster { time: None, end: e.end.unwrap_or(u64::MAX) });
+            self.cluster = Some(Cluster { time: None, end: cluster_end(e).unwrap_or(u64::MAX) });
             return Ok(true);
         }
         if id::TOP.contains(&e.id) {
@@ -654,8 +657,11 @@ impl<R: Read + Seek> Reader<R> {
         (self.at, self.cluster) = (place, None);
         // Up to its time, which goes before the blocks
         while self.cluster.map_or(true, |c| c.time.is_none()) {
-            if !self.step()? {
-                return Ok(false);
+            match self.step() {
+                Ok(true) => {}
+                // It is damaged: it can be found without the index
+                Ok(false) | Err(Error::Invalid(_)) => return Ok(false),
+                Err(e) => return Err(e),
             }
         }
         self.waiting.clear();
@@ -672,10 +678,21 @@ impl<R: Read + Seek> Reader<R> {
     /// before a time, or then, and the one before it
     fn clusters_until(&mut self, wanted: u64) -> Result<[u64; 2]> {
         let (mut at, mut best) = (self.first_cluster, [self.first_cluster; 2]);
-        let mut cluster = None;
-        while let Some(e) = self.element(at)? {
+        let mut cluster: Option<(u64, Option<u64>)> = None;
+        let mut damage = 0;
+        loop {
+            let e = match self.element(at) {
+                Ok(None) => break,
+                Ok(Some(e)) => e,
+                Err(Error::Invalid(_)) if damage < MOST_DAMAGE => {
+                    (at, cluster) = (self.find_cluster(at + 1)?, None);
+                    damage += 1;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             if e.id == id::CLUSTER {
-                (cluster, at) = (Some((at, e.end)), e.start);
+                (cluster, at) = (Some((at, cluster_end(e))), e.start);
                 continue;
             }
             match (e.id, cluster) {
@@ -685,7 +702,8 @@ impl<R: Read + Seek> Reader<R> {
                         break;
                     }
                     best = [place, best[0]];
-                    if let Some(end) = end {
+                    // A damaged one can say that it ends before its own time: that would go back forever
+                    if let Some(end) = end.filter(|end| *end > e.start) {
                         at = end;
                         continue;
                     }
@@ -698,12 +716,24 @@ impl<R: Read + Seek> Reader<R> {
         Ok(best)
     }
 
-    /// From here on, the packet that is heard at a time
+    /// From here on, the packet that is heard at a time. What is damaged in the middle is skipped
     fn walk_to(&mut self, track: u64, time: i64) -> Result<Option<i64>> {
         // The frames of the last block that can have it
         let mut before: VecDeque<Packet> = VecDeque::new();
+        let mut damage = 0;
         loop {
-            let Some(packet) = self.next_packet()? else {
+            let next = match self.next_packet() {
+                Ok(next) => next,
+                Err(e @ Error::Io(_)) => return Err(e),
+                Err(e) => {
+                    damage += 1;
+                    if damage > MOST_DAMAGE {
+                        return Err(e);
+                    }
+                    continue;
+                }
+            };
+            let Some(packet) = next else {
                 // The last one lasts until the end, which can be rounded
                 let past = self.duration.is_some_and(|end| time as f64 > end);
                 let found = before.front().filter(|_| !past).map(|p| p.time);
@@ -732,6 +762,12 @@ impl<R: Read + Seek> Reader<R> {
     pub fn into_inner(self) -> R {
         self.source.into_inner()
     }
+}
+
+/// Where a cluster ends, if it says it. All of them have their time inside, so one with nothing is damaged: it ends where
+/// something that is not of it starts
+fn cluster_end(cluster: Element) -> Option<u64> {
+    cluster.end.filter(|end| *end > cluster.start)
 }
 
 fn element<R: Read + Seek>(source: &mut Source<R>, at: u64) -> Result<Option<Element>> {

@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! The Ogg container (RFC 3533), page by page: where the pages that are whole end, which is what is needed to use a file
-//! that is cut short, as a download that did not finish.
+//! that is cut short, as a download that did not finish, and where each song of a file with several of them starts.
 
 use std::io::{Read, Seek};
 
@@ -215,6 +215,39 @@ pub fn last_page<R: Read + Seek>(reader: R) -> Result<Option<LastPage>> {
     Ok(None)
 }
 
+/// Where each part of a file starts, if it has several one after another (what the RFC calls *chaining*, as the recordings of
+/// a radio or some files that were put together). With only one, it is only the start.
+///
+/// All the pages are looked at only if the last one is not of one of the first streams. When all the parts have the same
+/// serial number, which is not allowed, only the first one is given.
+pub fn parts<R: Read + Seek>(reader: R) -> Result<Vec<u64>> {
+    let mut source = Source::new(reader);
+    let (mut parts, mut serials) = (vec![0], Vec::new());
+    let mut position = 0;
+    while let Some(page) = find(&mut source, position, LONGEST as u64)?.filter(|page| page.flags & FIRST != 0) {
+        serials.push(page.serial);
+        position = page.end;
+    }
+    let length = source.length()?;
+    let (mut last, mut at) = (None, length.saturating_sub(2 * LONGEST as u64));
+    while let Some(page) = find(&mut source, at, u64::MAX)? {
+        (last, at) = (Some(page.serial), page.end);
+    }
+    if last.map_or(true, |last| serials.contains(&last)) {
+        return Ok(parts);
+    }
+    // The first pages of all the streams of a part go together
+    let mut before_was_first = true;
+    while let Some(page) = find(&mut source, position, u64::MAX)? {
+        let first = page.flags & FIRST != 0;
+        if first && !before_was_first {
+            parts.push(page.start);
+        }
+        (before_was_first, position) = (first, page.end);
+    }
+    Ok(parts)
+}
+
 /// The first whole page that starts between `position` and `within` bytes later
 fn find<R: Read + Seek>(source: &mut Source<R>, mut position: u64, within: u64) -> Result<Option<RawPage>> {
     let limit = position.saturating_add(within);
@@ -323,6 +356,29 @@ mod tests {
         data.extend(page(5, LAST, 5001, &[b"last"], false));
         data.extend(page(1, LAST, 5001, &[b"other"], false));
         (data, start)
+    }
+
+    #[test]
+    fn it_finds_each_part() {
+        let part = |serials: &[u32], pages: u64| {
+            let mut data = Vec::new();
+            serials.iter().for_each(|s| data.extend(page(*s, FIRST, 0, &[b"head"], false)));
+            for i in 1..=pages {
+                serials.iter().for_each(|s| data.extend(page(*s, 0, i, &[&[i as u8; 700]], false)));
+            }
+            serials.iter().for_each(|s| data.extend(page(*s, LAST, pages, &[b"end"], false)));
+            data
+        };
+        let (a, b, c) = (part(&[1, 2], 300), part(&[3], 1), part(&[4, 5], 200));
+        let all = [&a[..], &b, &c].concat();
+        let places = vec![0, a.len() as u64, (a.len() + b.len()) as u64];
+        assert_eq!(parts(Cursor::new(&all)), Ok(places.clone()));
+        assert_eq!(parts(Cursor::new(&a)), Ok(vec![0]));
+        // Cut short, and with something between two of them
+        assert_eq!(parts(Cursor::new(&all[..all.len() - 5000])), Ok(places));
+        let far = [&a[..], &[7; 100], &c].concat();
+        assert_eq!(parts(Cursor::new(&far)), Ok(vec![0, a.len() as u64 + 100]));
+        assert_eq!(parts(Cursor::new(b"other thing")), Ok(vec![0]));
     }
 
     fn open(data: Vec<u8>) -> Ogg<Cursor<Vec<u8>>> {

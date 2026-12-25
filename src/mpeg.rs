@@ -121,9 +121,9 @@ impl<R: Read + Seek> Reader<R> {
         let end = end_of_audio(&mut source)?;
         let (mut at, header) = first_frame(&mut source, start, end)?;
         let mut counted = false;
-        if let Some(says) = length_frame(&header, source.bytes(at, header.size)?) {
+        if let Some(length) = length_frame(&header, source.bytes(at, header.size)?) {
             // It has no audio
-            counted = says;
+            counted = length.counted && !more_audio(&mut source, at, end, &header, &length)?;
             at += header.size as u64;
         }
         let (mut index, mut count, start) = (Vec::new(), 0, at);
@@ -142,7 +142,8 @@ impl<R: Read + Seek> Reader<R> {
         &self.header
     }
 
-    /// Whether the first frame said how many there are. That one is not given
+    /// Whether the first frame said how many there are, and it is right: in several files that were put together, it only
+    /// counts the ones of the first. That frame is not given
     pub fn says_its_length(&self) -> bool {
         self.counted
     }
@@ -214,8 +215,8 @@ impl<R: Read + Seek> Reader<R> {
     }
 }
 
-/// Whether a file says how long it is, looking only at its first frame. `None` if it does not start with a frame, after
-/// its tags
+/// Whether a file says how long it is, looking only at its first frame, and at whether there is audio after what it says.
+/// `None` if it does not start with a frame, after its tags
 pub fn declares_its_length<R: Read + Seek>(reader: R) -> Result<Option<bool>> {
     let mut source = Source::new(reader);
     let mut start = 0;
@@ -227,7 +228,38 @@ pub fn declares_its_length<R: Read + Seek>(reader: R) -> Result<Option<bool>> {
     if !second.is_ok_and(|h| h.goes_with(&header)) {
         return Ok(None);
     }
-    Ok(Some(length_frame(&header, source.bytes(start, header.size)?).unwrap_or(false)))
+    let Some(length) = length_frame(&header, source.bytes(start, header.size)?) else { return Ok(Some(false)) };
+    if !length.counted {
+        return Ok(Some(false));
+    }
+    let end = end_of_audio(&mut source)?;
+    Ok(Some(!more_audio(&mut source, start, end, &header, &length)?))
+}
+
+/// How many frames there have to be after the end that the first one says, for them to be of another song: what is written
+/// there can be a little wrong
+const ANOTHER_SONG: u64 = 32;
+
+/// Whether after the bytes that the first frame says there is a lot more audio, because several files were put together.
+/// Only that place is read
+fn more_audio<R: Read + Seek>(
+    source: &mut Source<R>,
+    start: u64,
+    end: u64,
+    header: &FrameHeader,
+    length: &Length,
+) -> Result<bool> {
+    let Some(bytes) = length.bytes else { return Ok(false) };
+    let after = start + bytes;
+    if after + ANOTHER_SONG * header.size as u64 >= end {
+        return Ok(false);
+    }
+    // There can be anything there, as an image: it has to have frames, after the tags of the next file
+    match first_frame(source, after, end) {
+        Ok((at, found)) => Ok(found.goes_with(header) && at + ANOTHER_SONG * found.size as u64 <= end),
+        Err(Error::Invalid(_)) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// The size of an ID3v2 tag, if there is one
@@ -300,6 +332,11 @@ fn next_frame<R: Read + Seek>(
             let after = at + h.size as u64;
             let follows = |b: &[u8]| FrameHeader::parse(b).is_ok_and(|h| h.goes_with(like));
             if h.goes_with(like) && after <= end && (!lost || after == end || follows(source.bytes(after, 4)?)) {
+                // The first one of another file that was put after this one: it has no audio
+                if length_frame(&h, source.bytes(at, h.size.min(64))?).is_some() {
+                    at = after;
+                    continue;
+                }
                 return Ok(Some((at, h)));
             }
             if after > end && !lost {
@@ -316,8 +353,16 @@ fn next_frame<R: Read + Seek>(
     Ok(None)
 }
 
-/// Whether the first frame is a `Xing`, `Info` or `VBRI`, and then if it says how many frames there are
-fn length_frame(header: &FrameHeader, frame: &[u8]) -> Option<bool> {
+/// What a `Xing`, `Info` or `VBRI` says
+struct Length {
+    /// It has how many frames there are
+    counted: bool,
+    /// How many bytes, from this one, which can be counted or not
+    bytes: Option<u64>,
+}
+
+/// Whether the first frame is a `Xing`, `Info` or `VBRI`, and then what it says
+fn length_frame(header: &FrameHeader, frame: &[u8]) -> Option<Length> {
     if header.layer != 3 {
         return None;
     }
@@ -330,12 +375,22 @@ fn length_frame(header: &FrameHeader, frame: &[u8]) -> Option<bool> {
     };
     let tag = |at: usize, names: &[&[u8]]| {
         let has = |name: &&[u8]| frame.get(at..).is_some_and(|b| b.starts_with(name));
-        let number = |at: usize| frame.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
-        names.iter().any(has).then(|| (number(at + 4), number(at + 8), number(at + 14)))
+        names.iter().any(has)
     };
-    // The flags of Xing say if the count is there, and VBRI always has it
-    if let Some((flags, count, _)) = tag(place, &[b"Xing", b"Info"]) {
-        return Some(flags.is_some_and(|f| f & 1 != 0) && count.is_some_and(|c| c > 0));
+    // The ones that are zero are not known
+    let number = |at: usize| {
+        let bytes = frame.get(at..at + 4)?;
+        Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as u64).filter(|n| *n > 0)
+    };
+    // The flags of Xing say what is there: first the frames, and then the bytes. VBRI always has the two
+    if tag(place, &[b"Xing", b"Info"]) {
+        let flags = number(place + 4).unwrap_or(0);
+        let has = |flag: u64| flags & flag != 0;
+        let bytes = place + if has(1) { 12 } else { 8 };
+        return Some(Length {
+            counted: has(1) && number(place + 8).is_some(),
+            bytes: if has(2) { number(bytes) } else { None },
+        });
     }
-    tag(36, &[b"VBRI"]).map(|(_, _, count)| count.is_some_and(|c| c > 0))
+    tag(36, &[b"VBRI"]).then(|| Length { counted: number(50).is_some(), bytes: number(46) })
 }

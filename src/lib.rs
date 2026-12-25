@@ -40,8 +40,12 @@ pub mod ac3;
 pub mod adpcm;
 #[cfg(feature = "amr")]
 pub mod amr;
+#[cfg(feature = "dst")]
+pub mod dst;
 #[cfg(feature = "dts")]
 pub mod dts;
+#[cfg(feature = "flac")]
+pub mod flac;
 #[cfg(feature = "matroska")]
 pub mod matroska;
 #[cfg(feature = "mp4")]

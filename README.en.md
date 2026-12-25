@@ -25,9 +25,12 @@ And what is needed of some containers and formats that others already decode:
 | `aac` | Whether AAC is in fact HE-AAC, which many files do not say |
 | `matroska` | The tracks and the packets of an MKA, MKV or WebM, with exact seeks, with an index or without it, and also cut short |
 | `mp4` | What the encoder added at the start and at the end of an M4A (its edit list), for songs to follow each other with no gap |
-| `mpeg` | The frames of an MP1, MP2 or MP3 and how long it really is, even if it does not say so (VBR without `Xing`) |
-| `ogg` | Where the last whole page of an Ogg that is cut short ends |
-| `pcm` | Where the samples of an AIFF or a CAF are, also if it is cut short |
+| `mpeg` | The frames of an MP1, MP2 or MP3 and how long it really is, even if it does not say so (VBR without `Xing`) or it is wrong (several files put together) |
+| `flac` | The frames of FLAC, of 4 to 32 bits, in whole numbers. Also the ones of 32 bits with the channels joined, which need 33 |
+| `ogg` | Where the last whole page of an Ogg that is cut short ends, and where each song starts if there are several together |
+| `pcm` | Where the samples of an AIFF, a CAF or an RF64 (the WAV of more than 4 GB) are, also if it is cut short |
+| `sacd` | The image of a Super Audio CD (`.iso`): the disc, its areas, the tracks with their titles, and the frames of its audio with exact seeks. It does not decode DST: that is in `dst` |
+| `dst` | DST, the lossless compression of the Super Audio CD: what comes out of a frame is its DSD bits, not `f32`. Segments and tables of a single entry are missing |
 
 ## Using it
 
@@ -65,6 +68,13 @@ To listen to a file as a WAV:
 cargo run --release --example decode -- song.ac3 song.wav
 ```
 
+To know whether all of a Super Audio CD can be decoded, or to save a part as `.dff` (here, 30 seconds from second 60):
+
+```sh
+cargo run --release --example sacd -- disc.iso
+cargo run --release --example sacd -- disc.iso part.dff 60 30
+```
+
 ## Good to know
 
 - **Dynamic range.** Files can ask for the loud parts to be lower and the quiet ones louder. It is applied, because the
@@ -96,6 +106,17 @@ cargo run --release --example decode -- song.ac3 song.wav
 - **When only the core is heard.** With DTS-ES, DTS 96/24, DTS-HD High Resolution, and Master Audio at a higher rate than its
   core. DTS Express has no core, and is not decoded. Of 192 kHz it gives half, 96 kHz, as the standard allows.
 - **In a WAV or a CD**, DTS has its bytes the other way round or goes in words of 14 bits: `Packing` knows them.
+
+### Super Audio CD
+
+- **Where it comes from.** There is no public standard of how these discs are written. `sacd` was worked out from the data of two: one
+  all in DST, and a very short one with the stereo not compressed. What those two did not have is not known: tell me if a disc of yours does not open.
+- **DST.** Many discs are compressed like this, above all the ones that also have multichannel. `Area::coding` says so, and the frames are given as they are.
+  `dst::Decoder` decodes them if they have no segments and no tables of a single entry; the others give `Error::Unsupported`. In 85 frames
+  of two files, with 2 and 5 channels, the result is the same as in ffmpeg, and all of a commercial disc, in stereo and in 5.1, is decoded.
+- **Sectors.** Of 2048 bytes, or of 2064, depending on the program that made the copy.
+- **Texts.** Those of Western Europe are read. The others (Japanese, Chinese, Korean) are given as they come in `Text::bytes`, with the number that the disc gives them.
+- **Virtual tracks.** The whole disc is a single stream: `Track::start` and `Track::frames` say where each one is, in 1/75 of a second.
 
 ## How it is made
 

@@ -67,6 +67,24 @@ fn it_finds_every_frame_and_seeks_to_them() {
     }
 }
 
+/// Several files put together: the first one only says how many frames it has itself
+#[test]
+fn it_counts_the_frames_of_files_that_were_put_together() {
+    let one = file("info_44100.mp3");
+    let frames = |data: &[u8]| {
+        let mut reader = open(data.to_vec());
+        assert_eq!(declares_its_length(Cursor::new(data)), Ok(Some(reader.says_its_length())));
+        (reader.says_its_length(), rest(&mut reader).len())
+    };
+    assert_eq!(frames(&one), (true, 24));
+    let tag = [&b"ID3\x04\0\0\0\0\0\x05"[..], &[0xff; 5]].concat();
+    let three = [&one[..], &tag, &one, &one].concat();
+    assert_eq!(frames(&three), (false, 24 * 3));
+    // Something else after it is not a song
+    assert_eq!(frames(&[&one[..], &[0; 60_000]].concat()), (true, 24));
+    assert!(frames(&[&one[..], &one[one.len() - 2000..]].concat()).0);
+}
+
 #[test]
 fn it_skips_what_is_not_a_frame() {
     let good = file("vbr_22050.mp3");

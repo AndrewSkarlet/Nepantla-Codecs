@@ -2,10 +2,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Where the audio of an AIFF, AIFF-C or CAF file with plain samples is, and how they are. Also when the file is cut short,
-//! as a download that did not finish: what there is of it can be heard.
+//! Where the audio of an AIFF, AIFF-C, CAF or RF64 file with plain samples is, and how they are. Also when the file is cut
+//! short, as a download that did not finish: what there is of it can be heard.
 //!
-//! Written from *Audio Interchange File Format AIFF-C* (Apple, 1991) and the *Apple Core Audio Format Specification 1.0*.
+//! Written from *Audio Interchange File Format AIFF-C* (Apple, 1991), the *Apple Core Audio Format Specification 1.0* and
+//! ITU-R BS.2088 (RF64, the WAV of more than 4 GB, and BW64). A plain WAV is not here.
 //!
 //! ```no_run
 //! let mut file = std::fs::File::open("song.aiff")?;
@@ -54,6 +55,8 @@ pub struct Pcm {
     pub frames: u64,
     /// The ones that it really has: fewer if it is cut short
     pub frames_present: u64,
+    /// Which speaker each channel is for, with the bits of a WAV. 0 if it does not say it
+    pub speakers: u32,
 }
 
 impl Pcm {
@@ -72,9 +75,15 @@ pub fn find<R: Read + Seek>(reader: R) -> Result<Option<Pcm>> {
         aiff(&mut source, length)
     } else if start.starts_with(b"caff") {
         caf(&mut source, length)
+    } else if is_rf64(start) {
+        rf64(&mut source, length)
     } else {
         Ok(None)
     }
+}
+
+fn is_rf64(start: &[u8]) -> bool {
+    [&b"RF64"[..], b"BW64"].contains(&start.get(..4).unwrap_or(&[])) && start.get(8..12) == Some(b"WAVE")
 }
 
 fn number(data: &[u8], at: usize) -> Option<u32> {
@@ -148,7 +157,7 @@ fn aiff_common(data: &[u8]) -> Option<Pcm> {
     };
     let channels = first >> 16;
     let frames = frames as u64;
-    Some(Pcm { encoding, bits, little_endian, sample_rate, channels, start: 0, frames, frames_present: 0 })
+    Some(Pcm { encoding, bits, little_endian, sample_rate, channels, start: 0, frames, frames_present: 0, speakers: 0 })
 }
 
 fn caf<R: Read + Seek>(source: &mut Source<R>, length: u64) -> Result<Option<Pcm>> {
@@ -191,5 +200,122 @@ fn caf_description(data: &[u8]) -> Option<Pcm> {
     };
     let sample_rate = if (1.0..4e9).contains(&rate) { rate as u32 } else { 0 };
     let little_endian = flags & 2 != 0;
-    Some(Pcm { encoding, bits, little_endian, sample_rate, channels, start: 0, frames: u64::MAX, frames_present: 0 })
+    Some(Pcm {
+        encoding,
+        bits,
+        little_endian,
+        sample_rate,
+        channels,
+        start: 0,
+        frames: u64::MAX,
+        frames_present: 0,
+        speakers: 0,
+    })
+}
+
+/// Goes through the chunks of an RF64: their type, where their data starts, and its real size
+fn rf64_chunks<R: Read + Seek>(
+    source: &mut Source<R>,
+    length: u64,
+    mut each: impl FnMut(&mut Source<R>, [u8; 4], u64, u64) -> Result<bool>,
+) -> Result<()> {
+    let little = |b: &[u8]| b.iter().rev().fold(0u64, |all, x| all << 8 | *x as u64);
+    let (mut at, mut data_size, mut others) = (12, None, Vec::new());
+    while at + 8 <= length {
+        let header = source.bytes(at, 8)?;
+        let (kind, short) = ([header[0], header[1], header[2], header[3]], little(&header[4..8]));
+        let mut size = short;
+        if &kind == b"ds64" {
+            // The sizes of the file and of the samples, how many of them there are, and the sizes of other large chunks
+            let table = source.bytes(at + 8, short.min(28 + 12 * 64) as usize)?;
+            data_size = table.get(8..16).map(little);
+            let count = table.get(24..28).map_or(0, little) as usize;
+            others = table.get(28..).unwrap_or(&[]).chunks_exact(12).take(count).map(<[u8]>::to_vec).collect();
+        } else if short == u32::MAX as u64 {
+            // It does not fit, so it is in the other chunk. Without it, until the end
+            let long = match &kind {
+                b"data" => data_size,
+                _ => others.iter().find(|other| other.starts_with(&kind)).map(|other| little(&other[4..])),
+            };
+            size = long.unwrap_or(length - at - 8);
+        }
+        if !each(source, kind, at + 8, size)? {
+            break;
+        }
+        at = at.saturating_add(8).saturating_add(size).saturating_add(size % 2);
+    }
+    Ok(())
+}
+
+fn rf64<R: Read + Seek>(source: &mut Source<R>, length: u64) -> Result<Option<Pcm>> {
+    let (mut format, mut found) = (None, None);
+    rf64_chunks(source, length, |source, kind, start, size| {
+        match &kind {
+            b"fmt " => format = wave_format(source.bytes(start, size.min(40) as usize)?),
+            b"data" => found = format.and_then(|pcm| checked(Pcm { start, ..pcm }, length, Some(size))),
+            _ => {}
+        }
+        Ok(&kind != b"data")
+    })?;
+    Ok(found)
+}
+
+fn wave_format(data: &[u8]) -> Option<Pcm> {
+    let short = |at: usize| data.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as u32);
+    let long = |at: usize| Some(short(at)? | short(at + 2)? << 16);
+    let (tag, channels, sample_rate, frame, bits) = (short(0)?, short(2)?, long(4)?, short(12)?, short(14)?);
+    // The extensible one has the real one after which speakers they are
+    let (tag, speakers) = if tag == 0xfffe { (short(24)?, long(20)?) } else { (tag, 0) };
+    // The bits can be fewer than the ones that they take
+    let taken = (frame.checked_div(channels)? * 8).max(bits);
+    let (encoding, bits) = match (tag, taken) {
+        (1, 8) => (Encoding::Unsigned, 8),
+        (1, taken) => (Encoding::Signed, taken),
+        (3, taken) => (Encoding::Float, taken),
+        (6, 8) => (Encoding::ALaw, 8),
+        (7, 8) => (Encoding::MuLaw, 8),
+        _ => return None,
+    };
+    let frames = u64::MAX;
+    Some(Pcm {
+        encoding,
+        bits,
+        little_endian: true,
+        sample_rate,
+        channels,
+        start: 0,
+        frames,
+        frames_present: 0,
+        speakers,
+    })
+}
+
+/// An RF64 as a plain WAV with no samples, for a reader that does not know it: with its format, its tags and what else goes
+/// next to them. The place of the samples goes at the end, because many readers do not look after it. `None` if it is not an
+/// RF64
+pub fn without_samples<R: Read + Seek>(reader: R) -> Result<Option<Vec<u8>>> {
+    /// There can be an image in the tags
+    const LARGEST: u64 = 64 << 20;
+    let mut source = Source::new(reader);
+    let length = source.length()?;
+    if !is_rf64(source.bytes(0, 12)?) {
+        return Ok(None);
+    }
+    let mut all = b"RIFF\0\0\0\0WAVE".to_vec();
+    rf64_chunks(&mut source, length, |source, kind, start, size| {
+        let content = match &kind {
+            b"data" | b"ds64" => return Ok(true),
+            _ if size > LARGEST || all.len() as u64 + size > LARGEST => return Ok(true),
+            _ => source.bytes(start, size as usize)?,
+        };
+        all.extend(kind);
+        all.extend((content.len() as u32).to_le_bytes());
+        all.extend(content);
+        all.resize(all.len().next_multiple_of(2), 0);
+        Ok(true)
+    })?;
+    all.extend(b"data\0\0\0\0");
+    let size = (all.len() as u32 - 8).to_le_bytes();
+    all[4..8].copy_from_slice(&size);
+    Ok(Some(all))
 }
