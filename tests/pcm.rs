@@ -4,7 +4,7 @@
 
 //! Where the samples of AIFF and CAF files are, with files made here
 
-use nepantla_codecs::pcm::{find, Encoding, Pcm};
+use nepantla_codecs::pcm::{find, without_samples, Encoding, Pcm};
 use std::io::Cursor;
 
 fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
@@ -44,6 +44,33 @@ fn caf(
     .concat()
 }
 
+/// `tag`: how the samples are. `speakers`: with the extensible format
+fn rf64(tag: u16, bits: u16, speakers: Option<u32>, samples: &[u8]) -> Vec<u8> {
+    let part =
+        |kind: &[u8; 4], size: u32, data: &[u8]| [kind, &size.to_le_bytes()[..], data, &[0][..data.len() % 2]].concat();
+    let frame = bits / 8 * 2;
+    let first = if speakers.is_some() { 0xfffe } else { tag };
+    let mut format = [first, 2].map(u16::to_le_bytes).concat();
+    format.extend([48_000, 48_000 * frame as u32].map(u32::to_le_bytes).concat());
+    format.extend([frame, bits].map(u16::to_le_bytes).concat());
+    if let Some(speakers) = speakers {
+        format.extend([22, bits].map(u16::to_le_bytes).concat());
+        format.extend(speakers.to_le_bytes());
+        format.extend([&tag.to_le_bytes()[..], &[0; 14]].concat());
+    }
+    // The table has the size of another chunk that would not fit
+    let sizes = [0, samples.len() as u64, 0].map(u64::to_le_bytes).concat();
+    let sizes = [&sizes[..], &1u32.to_le_bytes(), b"long", &5u64.to_le_bytes()].concat();
+    let chunks = [
+        part(b"ds64", sizes.len() as u32, &sizes),
+        part(b"fmt ", format.len() as u32, &format),
+        part(b"long", u32::MAX, &[9; 5]),
+        part(b"data", u32::MAX, samples),
+        part(b"LIST", 4, b"INFO"),
+    ];
+    [&b"RF64\xff\xff\xff\xffWAVE"[..], &chunks.concat()].concat()
+}
+
 fn look(data: &[u8]) -> Option<Pcm> {
     let mut file = Cursor::new(data);
     let pcm = find(&mut file).unwrap();
@@ -80,6 +107,7 @@ fn it_finds_the_samples() {
             start,
             frames,
             frames_present: frames,
+            speakers: 0,
         };
         assert_eq!(pcm, expected, "{compression:?}");
     }
@@ -95,6 +123,36 @@ fn it_finds_the_samples() {
     assert_eq!(look(&caf(b"alac", 0, 0, 2, 16, None, &samples)), None);
     // Without its size: until the end
     assert_eq!(look(&caf(b"lpcm", 2, 4, 2, 16, Some(-1), &samples)).unwrap().frames, 60);
+}
+
+#[test]
+fn it_finds_the_samples_of_an_rf64() {
+    use Encoding::*;
+    let samples: Vec<u8> = (1..=240).collect();
+    for (tag, bits, speakers, encoding) in [
+        (1, 16, None, Signed),
+        (1, 24, Some(0x30), Signed),
+        (1, 8, None, Unsigned),
+        (3, 32, Some(3), Float),
+        (6, 8, None, ALaw),
+        (7, 8, None, MuLaw),
+    ] {
+        let data = rf64(tag, bits, speakers, &samples);
+        let pcm = look(&data).unwrap();
+        let frames = 240 / (bits as u64 / 4);
+        assert_eq!((pcm.encoding, pcm.bits, pcm.channels, pcm.sample_rate), (encoding, bits as u32, 2, 48_000));
+        assert_eq!((pcm.frames, pcm.frames_present, pcm.speakers), (frames, frames, speakers.unwrap_or(0)));
+        assert!(pcm.little_endian);
+        // As a WAV, without the samples and with the rest
+        let wav = without_samples(Cursor::new(&data)).unwrap().unwrap();
+        assert!(wav.starts_with(b"RIFF") && wav[4..8] == (wav.len() as u32 - 8).to_le_bytes());
+        assert!(wav.ends_with(b"long\x05\0\0\0\x09\x09\x09\x09\x09\0LIST\x04\0\0\0INFOdata\0\0\0\0"));
+    }
+    assert_eq!(look(&rf64(2, 8, None, &samples)), None, "ADPCM");
+    assert_eq!(without_samples(Cursor::new(b"RIFF\0\0\0\0WAVEdata")), Ok(None));
+    let data = rf64(1, 16, None, &samples);
+    let cut = look(&data[..data.len() - 12 - 200]).unwrap();
+    assert_eq!((cut.frames, cut.frames_present), (60, 10));
 }
 
 #[test]
@@ -120,13 +178,18 @@ fn it_survives_any_data() {
         random ^= random << 5;
         random as usize
     };
-    let files = [aiff(2, 10, 16, Some(b"NONE"), &[1; 40]), caf(b"lpcm", 0, 4, 2, 16, None, &[1; 40])];
+    let files = [
+        aiff(2, 10, 16, Some(b"NONE"), &[1; 40]),
+        caf(b"lpcm", 0, 4, 2, 16, None, &[1; 40]),
+        rf64(1, 16, Some(3), &[1; 40]),
+    ];
     for _ in 0..20_000 {
-        let mut data = files[next() % 2].clone();
+        let mut data = files[next() % 3].clone();
         for _ in 0..1 + next() % 5 {
             let at = 12 + next() % (data.len() - 12);
             data[at] = [next() as u8, 0, 0xff][next() % 3];
         }
+        let _ = without_samples(Cursor::new(&data)).unwrap();
         if let Some(pcm) = find(Cursor::new(&data)).unwrap() {
             assert!(pcm.frames_present * pcm.frame_size() as u64 <= data.len() as u64);
         }
