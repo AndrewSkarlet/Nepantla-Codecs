@@ -126,7 +126,7 @@ Velocidad en un servidor de 2,1 GHz con un hilo, aproximada: AC-3 5.1, 200 veces
 
 En un teléfono (Motorola Edge 60 Fusion, 24 dic 2026), dentro del motor de Nepantla: DTS, 65 a 91; DTS-HD 7.1, 40; AC-3 5.1, 110;
 E-AC-3 7.1, 64; Musepack, 208 a 230; Speex, 280; AMR, 830. No se cortan, y Andrew dice que suenan bien. DST, fuera de la app, en Termux y con todos
-los núcleos (25 dic 2026): 38 a 46 en estéreo y 14 en 5.1.
+los núcleos (25 dic 2026): 38 a 46 en estéreo y 14 en 5.1. En la app, en estéreo y con la conversión a PCM: 10 de media, 7 de mínima.
 
 ### Volver a armar las comparaciones
 
@@ -158,7 +158,7 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 6. **AC-3 dentro de un WAV** (IEC 61937): no se reconoce ni se probó.
 7. **Pruebas que faltan:** el detector de HE-AAC solo tiene tramas sintéticas en el repo (con archivos reales se probó en
     local); en 32 bits compila, y las pruebas no se han corrido.
-8. **DST, lo que falta** (`src/dst.rs`, en `adrcldev/bold-maxwell-h5fwkq`): oírlo en la app, en un teléfono, y probar más discos. Las tablas de una entrada dan
+8. **DST, lo que falta** (`src/dst.rs`, en `adrcldev/bold-maxwell-h5fwkq`): probar más discos. En la app ya suena, con el de Andrew. Las tablas de una entrada dan
    `Unsupported`: las notas dicen que valen 128 y no se escriben, y ffmpeg 6.1.1 les lee una bandera y un valor. Los segmentos también, y ffmpeg
    tampoco los lee. El disco de Andrew no usa ninguno de los dos. La trama sin comprimir sigue las notas, sin comprobar: ffmpeg 6.1.1 la lee mal.
 9. **Pocos ejemplos:** `decode` no abre contenedores; `sacd` comprueba un disco o guarda una parte en `.dff`.
