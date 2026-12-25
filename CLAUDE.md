@@ -92,7 +92,7 @@ cargo +1.100 doc --no-deps
 cargo +1.80 build
 ```
 
-**97 pruebas y 13 ejemplos de la documentación, 0 fallos.** No encadenes el push con `;` detrás de las pruebas: usa `&&`, o
+**98 pruebas y 13 ejemplos de la documentación, 0 fallos.** No encadenes el push con `;` detrás de las pruebas: usa `&&`, o
 mira el código de salida.
 
 - **Archivos de prueba.** Solo tonos y ruido generados, en `tests/<formato>/`, con un README que dice cómo se hicieron. Las
@@ -122,7 +122,7 @@ mira el código de salida.
 | Basura al azar | Más de 4 millones de tramas de AMR y 32 000 de DTS, sin `panic` |
 
 Velocidad en un servidor de 2,1 GHz con un hilo, aproximada: AC-3 5.1, 200 veces el tiempo real; E-AC-3 7.1, 110; Musepack,
-130; Speex, 430; AMR-WB, 240.
+130; Speex, 430; AMR-WB, 240; DST, 17 en estéreo y 8 en 5.0.
 
 En un teléfono (Motorola Edge 60 Fusion, 24 dic 2026), dentro del motor de Nepantla: DTS, 65 a 91; DTS-HD 7.1, 40; AC-3 5.1, 110;
 E-AC-3 7.1, 64; Musepack, 208 a 230; Speex, 280; AMR, 830. No se cortan, y Andrew dice que suenan bien.
@@ -157,11 +157,11 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 6. **AC-3 dentro de un WAV** (IEC 61937): no se reconoce ni se probó.
 7. **Pruebas que faltan:** el detector de HE-AAC solo tiene tramas sintéticas en el repo (con archivos reales se probó en
     local); en 32 bits compila, y las pruebas no se han corrido.
-8. **DST, para abrir discos** (`src/dst.rs`, en `adrcldev/bold-maxwell-h5fwkq`). **Falta probarlo con el disco de Andrew**, con el
-   ejemplo `sacd`, y medirlo en un teléfono:
-   en el servidor va a 8 veces el tiempo real. Las tablas de una entrada dan `Unsupported`: las notas dicen que valen 128 y no se escriben, y
-   ffmpeg 6.1.1 les lee una bandera y un valor. Los segmentos también, y ffmpeg tampoco los lee. La trama sin comprimir sigue las notas, sin
-   comprobar: ffmpeg 6.1.1 la lee mal.
+8. **DST, para abrir discos** (`src/dst.rs`, en `adrcldev/bold-maxwell-h5fwkq`). Con el disco de Andrew, en su teléfono, con el ejemplo `sacd`
+   (25 dic 2026): se decodificó el 99,4 % de las tramas, en estéreo y en 5.1, y ninguna dio `Unsupported`. Las demás daban `Truncated` porque el
+   margen al final era de 16 bits, medido en dos archivos; ahora es de 64. **Falta repetirlo, y oírlo.** Las tablas de una entrada dan
+   `Unsupported`: las notas dicen que valen 128 y no se escriben, y ffmpeg 6.1.1 les lee una bandera y un valor. Los segmentos también, y ffmpeg
+   tampoco los lee. La trama sin comprimir sigue las notas, sin comprobar: ffmpeg 6.1.1 la lee mal.
 9. **Pocos ejemplos:** `decode` no abre contenedores; `sacd` comprueba un disco o guarda una parte en `.dff`.
 
 ### De Nepantla, relacionados

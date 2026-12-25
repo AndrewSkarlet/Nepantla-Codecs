@@ -29,6 +29,9 @@ use crate::{Error, Result};
 /// Coefficients in the longest filter
 const LONGEST_FILTER: usize = 128;
 
+/// Probabilities in the longest table
+const LONGEST_TABLE: usize = 64;
+
 /// The bits before the first one of a frame, with the latest in the lowest place: 0, 1, 0, 1... Measured
 const BEFORE: u128 = u128::MAX / 3 * 2;
 
@@ -40,8 +43,9 @@ const TABLE_FORMS: [&[i32]; 3] = [&[-8], &[-16, 8], &[-24, 24, -8]];
 /// The size of the interval at the start of a frame. Measured, like all the arithmetic decoder
 const WHOLE: u32 = 4095;
 
-/// How many bits are read after the end, at most. In the frames that were measured, up to 12
-const AFTER_END: usize = 16;
+/// How far from the end of the data the audio can end, in bits. In the frames that were measured it ends from 7 before to 12
+/// after, and there can be zeros at the end that are not written. In damaged ones, it is almost always hundreds or thousands
+const NEAR_END: usize = 64;
 
 /// Decodes frames, each one on its own
 #[derive(Clone, Debug)]
@@ -77,36 +81,49 @@ impl Decoder {
         // One bit that is not audio, and its value is not used. Its probability is in the first coefficient: the seven lowest
         // bits, in the opposite order. Measured with five different coefficients
         let first = head.filters[0].first;
-        coded.decode((((first & 0x7f) as u32).reverse_bits() >> 25) + 1)?;
+        coded.decode((((first & 0x7f) as u32).reverse_bits() >> 25) + 1);
 
-        let mut past = vec![BEFORE; self.channels];
+        let mut voices: Vec<Voice> = (0..self.channels)
+            .map(|i| {
+                let filter = &head.filters[head.filter_of[i]];
+                let half = if head.half[i] { filter.order } else { 0 };
+                Voice { filter, table: &head.tables[head.table_of[i]], half, past: BEFORE }
+            })
+            .collect();
         for (i, bytes) in self.output.chunks_exact_mut(self.channels).enumerate() {
-            for bit in 0..8 {
-                let sample = i * 8 + bit;
-                for (channel, (byte, past)) in bytes.iter_mut().zip(&mut past).enumerate() {
-                    let filter = &head.filters[head.filter_of[channel]];
-                    let sum = filter.predict(*past);
-                    let failure = if head.half[channel] && sample < filter.order {
-                        128
-                    } else {
-                        let table = &head.tables[head.table_of[channel]];
-                        table[(sum.unsigned_abs() as usize >> 3).min(table.len() - 1)]
-                    };
-                    let value = (sum >= 0) != coded.decode(failure)?;
-                    *byte = *byte << 1 | value as u8;
-                    *past = *past << 1 | value as u128;
+            for sample in i * 8..i * 8 + 8 {
+                for voice in &mut voices {
+                    let sum = voice.filter.predict(voice.past);
+                    let size = (sum.unsigned_abs() as usize >> 3).min(LONGEST_TABLE - 1);
+                    let failure = if sample < voice.half { 128 } else { voice.table[size] };
+                    let value = (sum >= 0) != coded.decode(failure);
+                    voice.past = voice.past << 1 | value as u128;
                 }
             }
+            for (byte, voice) in bytes.iter_mut().zip(&voices) {
+                *byte = voice.past as u8;
+            }
         }
+        coded.finish()?;
         Ok(&self.output)
     }
+}
+
+/// What a channel needs for each sample
+struct Voice<'a> {
+    filter: &'a Filter,
+    table: &'a [u32; LONGEST_TABLE],
+    /// The first samples, which do not use the table
+    half: usize,
+    /// The samples before, with the latest in the lowest bit
+    past: u128,
 }
 
 /// What a frame says before its audio
 struct Head {
     filters: Vec<Filter>,
-    /// Probabilities that a prediction fails, in 1/256
-    tables: Vec<Vec<u32>>,
+    /// Probabilities that a prediction fails, in 1/256. The last one goes on to the end
+    tables: Vec<[u32; LONGEST_TABLE]>,
     /// Which one each channel uses
     filter_of: Vec<usize>,
     table_of: Vec<usize>,
@@ -167,7 +184,7 @@ fn map(bits: &mut BitReader, channels: usize) -> Result<Vec<usize>> {
 }
 
 /// The probabilities that go with each size of the prediction
-fn table(bits: &mut BitReader) -> Result<Vec<u32>> {
+fn table(bits: &mut BitReader) -> Result<[u32; LONGEST_TABLE]> {
     let length = bits.read(6)? + 1;
     if length == 1 {
         // The notes say that nothing else is written and that it is 128, and ffmpeg reads it like any other
@@ -177,7 +194,7 @@ fn table(bits: &mut BitReader) -> Result<Vec<u32>> {
     if table.iter().any(|x| !(1..=128).contains(x)) {
         return Err(Error::Invalid("a DST probability is out of range"));
     }
-    Ok(table.into_iter().map(|x| x as u32).collect())
+    Ok(std::array::from_fn(|i| table[i.min(table.len() - 1)] as u32))
 }
 
 /// The numbers of a filter or of a table, which can be compressed. How they are is measured
@@ -215,7 +232,7 @@ struct Filter {
     order: usize,
     first: i32,
     /// What each byte of the past adds, for each value that it can have
-    sums: Vec<[i32; 256]>,
+    sums: Box<[[i32; 256]; LONGEST_FILTER / 8]>,
 }
 
 impl Filter {
@@ -223,7 +240,7 @@ impl Filter {
         let order = bits.read(7)? as usize + 1;
         let mut coefficients = [0; LONGEST_FILTER];
         coefficients[..order].copy_from_slice(&values(bits, order, FILTER_FORMS, |bits| bits.signed(9))?);
-        let mut sums = vec![[0; 256]; order.div_ceil(8)];
+        let mut sums = Box::new([[0; 256]; LONGEST_FILTER / 8]);
         for (sums, eight) in sums.iter_mut().zip(coefficients.chunks_exact(8)) {
             // A 0 is -1 and a 1 is +1
             sums[0] = -eight.iter().sum::<i32>();
@@ -236,58 +253,82 @@ impl Filter {
 
     /// The first coefficient goes with the latest bit
     fn predict(&self, past: u128) -> i32 {
-        self.sums.iter().zip(past.to_le_bytes()).map(|(sums, byte)| sums[byte as usize]).sum()
+        let bytes = past.to_le_bytes();
+        let old: i32 = self.sums[1..].iter().zip(&bytes[1..]).map(|(sums, &byte)| sums[byte as usize]).sum();
+        // The latest ones go at the end, because the processor can do the others before it has the bit of the previous sample
+        old + self.sums[0][bytes[0] as usize]
     }
 }
 
 struct Arithmetic<'a> {
     data: &'a [u8],
-    /// Position in bits
-    at: usize,
+    /// The next byte that will be read. It can be after the end, where there are only zeros
+    next: usize,
     size: u32,
-    code: u32,
+    /// The twelve bits that are compared with the size, and after them the `ahead` ones that follow
+    code: u64,
+    ahead: u32,
 }
 
 impl<'a> Arithmetic<'a> {
+    /// `at` is a position in bits
     fn new(data: &'a [u8], at: usize) -> Result<Self> {
-        let mut new = Self { data, at, size: WHOLE, code: 0 };
-        if new.bits(1) != 0 {
+        let mut new = Self { data, next: at / 8, size: WHOLE, code: 0, ahead: 0 };
+        new.read_four();
+        let start = 32 - at as u32 % 8;
+        new.code &= (1 << start) - 1;
+        // The first one is not of the code
+        new.ahead = start - 13;
+        if new.code >> (start - 1) != 0 {
             return Err(Error::Invalid("the audio of a DST frame does not start with a zero"));
         }
-        new.code = new.bits(12);
         Ok(new)
     }
 
-    /// Up to 16 bits, with zeros after the end
-    fn bits(&mut self, n: u32) -> u32 {
-        let byte = |i: usize| *self.data.get(self.at / 8 + i).unwrap_or(&0) as u32;
-        let word = (byte(0) << 24 | byte(1) << 16 | byte(2) << 8) << (self.at % 8);
-        self.at += n as usize;
-        word >> (32 - n)
+    fn read_four(&mut self) {
+        let mut four = [0; 4];
+        let rest = self.data.get(self.next..).unwrap_or(&[]);
+        match rest.first_chunk() {
+            Some(all) => four = *all,
+            None => four[..rest.len()].copy_from_slice(rest),
+        }
+        self.next += 4;
+        self.code = self.code << 32 | u32::from_be_bytes(four) as u64;
+        self.ahead += 32;
     }
 
     /// Whether a prediction failed, which has a probability of `failure` in 256
-    fn decode(&mut self, failure: u32) -> Result<bool> {
+    #[inline]
+    fn decode(&mut self, failure: u32) -> bool {
+        // Each time uses 8 bits at most
+        if self.ahead < 8 {
+            self.read_four();
+        }
         // Only the four highest bits of the size count, and they are rounded only if that makes them odd
         let four = self.size >> 8 | self.size >> 7 & 1;
         let failure = four * failure;
         let success = self.size - failure;
-        let failed = self.code >= success;
-        if failed {
-            self.code -= success;
-            self.size = failure;
-        } else {
-            self.size = success;
-        }
+        let limit = (success as u64) << self.ahead;
+        let failed = self.code >= limit;
+        // Without an `if`, because nobody can guess which one it will be
+        self.code -= limit & (failed as u64).wrapping_neg();
+        self.size = success ^ (success ^ failure) & (failed as u32).wrapping_neg();
         let missing = self.size.leading_zeros() - 20;
-        if missing > 0 {
-            self.size <<= missing;
-            self.code = self.code << missing | self.bits(missing);
-            if self.at > self.data.len() * 8 + AFTER_END {
-                return Err(Error::Truncated);
-            }
+        self.size <<= missing;
+        self.ahead -= missing;
+        failed
+    }
+
+    /// Whether it is near the end of the data, once there is nothing else to decode
+    fn finish(&self) -> Result<()> {
+        let (at, end) = (self.next * 8 - self.ahead as usize, self.data.len() * 8);
+        if at > end + NEAR_END {
+            Err(Error::Truncated)
+        } else if at + NEAR_END < end {
+            Err(Error::Invalid("the audio of a DST frame ends before its data"))
+        } else {
+            Ok(())
         }
-        Ok(failed)
     }
 }
 
@@ -477,6 +518,24 @@ mod tests {
             let coded = encode(&[(&SHORT, how)], &[(&table, how)], &[channel]);
             assert!(decoder.decode(&coded).unwrap() == audio, "{how:?}");
         }
+    }
+
+    #[test]
+    fn the_end_of_the_data() {
+        let (coded, audio) = frame();
+        let mut decoder = Decoder::new(5, FRAME);
+        // The zeros at the end can be missing or be too many, but not by much
+        let zeros = |n: usize| [&coded[..], &vec![0; n]].concat();
+        assert!(decoder.decode(&zeros(6)).unwrap() == audio);
+        assert!(matches!(decoder.decode(&zeros(20)), Err(Error::Invalid(_))));
+        assert_eq!(decoder.decode(&coded[..coded.len() - 20]), Err(Error::Truncated));
+        // A frame that is damaged does not come out as if it was not
+        let damaged = (0..100).filter(|i| {
+            let mut bad = coded.clone();
+            bad[1000 + i * 100] ^= 1 << (i % 8);
+            decoder.decode(&bad).is_ok()
+        });
+        assert!(damaged.count() < 10);
     }
 
     #[test]
