@@ -5,7 +5,7 @@
 //! Matroska with the files of `tests/matroska`, which are tones and noise made for this (see its README), and with other
 //! ones made here
 
-use nepantla_codecs::matroska::{Audio, Packet, Reader, TrackKind};
+use nepantla_codecs::matroska::{Audio, Packet, Reader, Target, TrackKind};
 use nepantla_codecs::Error;
 use std::io::Cursor;
 
@@ -329,6 +329,115 @@ fn what_is_not_right_is_an_error_and_never_a_panic() {
                     let _ = reader.seek(1, next() as i64 % 60_000 - 100);
                 }
                 let _ = reader.without_packets();
+            }
+        }
+    }
+}
+
+/// Those of ffmpeg do not say at which level each tag is, and the title is in another place
+#[test]
+fn it_reads_the_tags() {
+    for name in ["tags.mka", "cover_track.mka"] {
+        let data = file(name);
+        let mut reader = open(&data);
+        assert_eq!(reader.title(), Some("Song"), "{name}");
+        let tags = reader.tags().unwrap();
+        for (name, value) in [("ARTIST", "Singer"), ("ALBUM", "Album"), ("PART_NUMBER", "3/12")] {
+            let tag = tags.iter().find(|t| t.name == name).unwrap();
+            assert_eq!((&tag.value[..], tag.level.unwrap_or(50), tag.target), (value, 50, Target::File));
+        }
+        // How long each track is
+        assert!(tags.iter().any(|t| t.name == "DURATION" && t.target == Target::Track(1)));
+    }
+    let data = file("index.mka");
+    assert_eq!(open(&data).title(), None);
+}
+
+/// Attached, or as a track with only an image
+#[test]
+fn it_reads_the_cover() {
+    for (name, file_name) in [("tags.mka", "c.jpg"), ("cover_track.mka", "")] {
+        let data = file(name);
+        let mut reader = open(&data);
+        let expected = rest(&mut open(&data)).0;
+        // In the middle, and what comes next is the same
+        let first = reader.next_packet().unwrap().unwrap();
+        let pictures = reader.pictures().unwrap();
+        let [picture] = &pictures[..] else { panic!("{name}: {}", pictures.len()) };
+        assert_eq!((&picture.name[..], &picture.media_type[..]), (file_name, "image/jpeg"));
+        assert!(picture.data.starts_with(&[0xff, 0xd8]) && picture.data.ends_with(&[0xff, 0xd9]), "{name}");
+        assert_eq!([vec![first], rest(&mut reader).0].concat(), expected, "{name}");
+    }
+    let data = file("index.mka");
+    assert_eq!(open(&data).pictures(), Ok(Vec::new()));
+}
+
+/// With the levels of the standard, and with tags that are of a chapter and not of the song
+#[test]
+fn it_says_what_each_tag_is_about() {
+    let simple = |name: &str, value: &str| {
+        element(
+            &[0x67, 0xc8],
+            &[element(&[0x45, 0xa3], name.as_bytes()), element(&[0x44, 0x87], value.as_bytes())].concat(),
+        )
+    };
+    let tag = |targets: &[u8], name: &str| {
+        element(&[0x73, 0x73], &[element(&[0x63, 0xc0], targets), simple(name, "x")].concat())
+    };
+    let tags = [
+        tag(&element(&[0x68, 0xca], &[50]), "ALBUM_LEVEL"),
+        tag(&element(&[0x68, 0xca], &[30]), "SONG_LEVEL"),
+        tag(&element(&[0x63, 0xc5], &[0]), "ALL_THE_TRACKS"),
+        tag(&element(&[0x63, 0xc5], &[77]), "THE_TRACK"),
+        tag(&element(&[0x63, 0xc5], &[78]), "NOT_THERE"),
+        tag(&[element(&[0x68, 0xca], &[30]), element(&[0x63, 0xc4], &[5])].concat(), "CHAPTER"),
+        element(&[0x73, 0x73], &element(&[0x67, 0xc8], &element(&[0x45, 0xa3], b"WITHOUT_TEXT"))),
+    ];
+    let track = [element(&[0xd7], &[1]), element(&[0x73, 0xc5], &[77]), element(&[0x83], &[2])].concat();
+    let segment = [
+        element(&[0x16, 0x54, 0xae, 0x6b], &element(&[0xae], &track)),
+        element(&[0x12, 0x54, 0xc3, 0x67], &tags.concat()),
+    ];
+    let data = [
+        element(&[0x1a, 0x45, 0xdf, 0xa3], &element(&[0x42, 0x82], b"matroska")),
+        element(&[0x18, 0x53, 0x80, 0x67], &segment.concat()),
+    ]
+    .concat();
+    let found = open(&data).tags().unwrap();
+    let found: Vec<_> = found.iter().map(|t| (&t.name[..], t.level, t.target)).collect();
+    assert_eq!(
+        found,
+        [
+            ("ALBUM_LEVEL", Some(50), Target::File),
+            ("SONG_LEVEL", Some(30), Target::File),
+            ("ALL_THE_TRACKS", None, Target::File),
+            ("THE_TRACK", None, Target::Track(1)),
+            ("NOT_THERE", None, Target::Other),
+            ("CHAPTER", Some(30), Target::Other),
+        ]
+    );
+}
+
+#[test]
+fn damaged_tags_and_covers_do_not_panic() {
+    let mut random = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |below: usize| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        (random >> 20) as usize % below
+    };
+    for name in ["tags.mka", "cover_track.mka"] {
+        let good = file(name);
+        for _ in 0..3000 {
+            let mut bad = good.clone();
+            for _ in 0..1 + next(8) {
+                let at = next(bad.len());
+                bad[at] = next(256) as u8;
+            }
+            bad.truncate(if next(3) == 0 { next(bad.len()) } else { bad.len() });
+            if let Ok(mut reader) = Reader::open(Cursor::new(&bad[..])) {
+                let _ = (reader.tags(), reader.pictures(), reader.next_packet());
             }
         }
     }
