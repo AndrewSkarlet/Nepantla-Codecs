@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! What an MP4 file (M4A, 3GP, MOV) says about its tracks, without reading their audio. What it is for is the samples that
+//! What an MP4 file (M4A, 3GP, MOV) says about its tracks, without giving their audio. What it is for is the samples that
 //! the encoder added at the start and at the end, which are in the edit list and many readers ignore.
 //!
 //! Written from ISO/IEC 14496-12 (clause 8).
@@ -14,6 +14,8 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+#[cfg(feature = "amr")]
+use std::io::{ErrorKind, SeekFrom};
 use std::io::{Read, Seek};
 
 use crate::source::Source;
@@ -82,28 +84,33 @@ impl Track {
 
 /// The tracks of a file
 pub fn tracks<R: Read + Seek>(reader: R) -> Result<Vec<Track>> {
-    let mut source = Source::new(reader);
+    let all = read_tracks(&mut Source::new(reader))?;
+    Ok(all.into_iter().map(|(track, ..)| track).collect())
+}
+
+/// The tracks, and where what each one has inside starts and ends
+fn read_tracks<R: Read + Seek>(source: &mut Source<R>) -> Result<Vec<(Track, u64, u64)>> {
     let end = source.length()?;
     let mut tracks = Vec::new();
     let Some((_, start, moov)) =
-        boxes(&mut source, 0, end).find(|b| b.as_ref().is_ok_and(|b| &b.0 == b"moov")).transpose()?
+        boxes(source, 0, end).find(|b| b.as_ref().is_ok_and(|b| &b.0 == b"moov")).transpose()?
     else {
         return Err(Error::Invalid("that is not an MP4 file"));
     };
-    let inside: Vec<_> = boxes(&mut source, start, moov).collect::<Result<_>>()?;
+    let inside: Vec<_> = boxes(source, start, moov).collect::<Result<_>>()?;
     let mut movie_timescale = 0;
     for (kind, start, end) in inside {
         match &kind {
             b"mvhd" => movie_timescale = times(source.bytes(start, 32)?)?.0,
             b"trak" => {
                 let mut track = Track::default();
-                read_track(&mut source, start, end, &mut track, 3)?;
-                tracks.push(track);
+                read_track(source, start, end, &mut track, 3)?;
+                tracks.push((track, start, end));
             }
             _ => {}
         }
     }
-    tracks.iter_mut().for_each(|t| t.movie_timescale = movie_timescale);
+    tracks.iter_mut().for_each(|(t, ..)| t.movie_timescale = movie_timescale);
     Ok(tracks)
 }
 
@@ -199,4 +206,142 @@ fn boxes<R: Read + Seek>(
         at = at.saturating_add(size).min(end);
         Some(Ok((kind.to_be_bytes(), (from + start).min(at), at)))
     })
+}
+
+/// What a track has, one sample after another, as if it was a file of its own. What is not in an MP4 is read as it is
+#[cfg(feature = "amr")]
+pub(crate) struct Samples<R> {
+    reader: R,
+    /// Where each piece starts in what is given, and where in the file. `None`: all of the file
+    pieces: Option<Vec<(u64, u64)>>,
+    /// How much there is to give
+    length: u64,
+    at: u64,
+}
+
+#[cfg(feature = "amr")]
+impl<R: Read + Seek> Samples<R> {
+    /// A file that is not an MP4
+    pub fn whole(reader: R) -> Self {
+        Self { reader, pieces: None, length: 0, at: 0 }
+    }
+
+    /// The first track that is coded in one of these ways, and which one it is. `None` if there is not any
+    pub fn of_track(reader: R, codecs: &[[u8; 4]]) -> Result<Option<([u8; 4], Self)>> {
+        let mut source = Source::new(reader);
+        let found = read_tracks(&mut source)?.into_iter().find(|(t, ..)| codecs.contains(&t.codec));
+        let Some((track, mut start, mut end)) = found else { return Ok(None) };
+        for wanted in [b"mdia", b"minf", b"stbl"] {
+            let inside: Vec<_> = boxes(&mut source, start, end).collect::<Result<_>>()?;
+            (_, start, end) = inside.into_iter().find(|b| &b.0 == wanted).ok_or(Error::Invalid("an MP4 track"))?;
+        }
+        let file = source.length()?;
+        let (mut pieces, mut length) = (Vec::new(), 0);
+        for (from, size) in chunks(&mut source, start, end)? {
+            // If the file is cut short, up to where it is
+            let size = size.min(file.saturating_sub(from));
+            // Damaged, many can be in the same place: all of them can not be more than the file
+            if size > file - length {
+                break;
+            }
+            if size > 0 {
+                pieces.push((length, from));
+                length += size;
+            }
+        }
+        Ok(Some((track.codec, Self { reader: source.into_inner(), pieces: Some(pieces), length, at: 0 })))
+    }
+}
+
+/// Where each chunk of a track is and how many bytes it has, from its `stbl` (8.7)
+#[cfg(feature = "amr")]
+fn chunks<R: Read + Seek>(source: &mut Source<R>, start: u64, end: u64) -> Result<Vec<(u64, u64)>> {
+    let (mut sizes, mut groups, mut places) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut same, mut count) = (0, 0);
+    let inside: Vec<_> = boxes(source, start, end).collect::<Result<_>>()?;
+    for (kind, start, end) in inside {
+        if ![b"stsz", b"stsc", b"stco", b"co64"].contains(&&kind) {
+            continue;
+        }
+        if end - start > LARGEST {
+            return Err(Error::Unsupported("an MP4 with a table that is too large"));
+        }
+        let data = source.bytes(start, (end - start) as usize)?;
+        let table = |from: usize, size: usize| data.get(from..).unwrap_or(&[]).chunks_exact(size);
+        match &kind {
+            b"stsz" => {
+                (same, count) = (number(data, 4)? as u64, number(data, 8)? as u64);
+                if same == 0 {
+                    sizes = table(12, 4).map(|x| number(x, 0)).take(count as usize).collect::<Result<_>>()?;
+                    count = sizes.len() as u64;
+                }
+            }
+            b"stsc" => {
+                let entries = table(8, 12).take(number(data, 4)? as usize);
+                groups = entries.map(|x| Ok((number(x, 0)? as u64, number(x, 4)? as u64))).collect::<Result<_>>()?;
+            }
+            b"stco" => {
+                let entries = table(8, 4).take(number(data, 4)? as usize);
+                places = entries.map(|x| Ok(number(x, 0)? as u64)).collect::<Result<_>>()?;
+            }
+            _ => {
+                let entries = table(8, 8).take(number(data, 4)? as usize);
+                places = entries.map(|x| long_number(x, 0)).collect::<Result<_>>()?;
+            }
+        }
+    }
+    let (mut all, mut sample, mut group) = (Vec::with_capacity(places.len()), 0u64, 0);
+    for (i, place) in (1..).zip(places) {
+        // Each group is for the chunks from its first one, counted from 1, until that of the next group
+        while groups.get(group + 1).is_some_and(|(first, _)| *first <= i) {
+            group += 1;
+        }
+        let Some((_, samples)) = groups.get(group) else { break };
+        let to = sample.saturating_add(*samples).min(count);
+        let size = match same {
+            0 => sizes[sample as usize..to as usize].iter().map(|x| *x as u64).sum(),
+            same => (to - sample) * same,
+        };
+        all.push((place, size));
+        sample = to;
+    }
+    Ok(all)
+}
+
+/// The largest table that is read. One of AMR has 4 bytes for each 20 ms, or fewer: this is days
+#[cfg(feature = "amr")]
+const LARGEST: u64 = 64 << 20;
+
+#[cfg(feature = "amr")]
+impl<R: Read + Seek> Read for Samples<R> {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        let Some(pieces) = &self.pieces else { return self.reader.read(to) };
+        if self.at >= self.length || to.is_empty() {
+            return Ok(0);
+        }
+        let i = pieces.partition_point(|(start, _)| *start <= self.at) - 1;
+        let (start, place) = pieces[i];
+        let end = pieces.get(i + 1).map_or(self.length, |(next, _)| *next);
+        let count = to.len().min((end - self.at).min(usize::MAX as u64) as usize);
+        self.reader.seek(SeekFrom::Start(place + (self.at - start)))?;
+        let read = self.reader.read(&mut to[..count])?;
+        self.at += read as u64;
+        Ok(read)
+    }
+}
+
+#[cfg(feature = "amr")]
+impl<R: Read + Seek> Seek for Samples<R> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        if self.pieces.is_none() {
+            return self.reader.seek(to);
+        }
+        let at = match to {
+            SeekFrom::Start(at) => Some(at),
+            SeekFrom::Current(by) => self.at.checked_add_signed(by),
+            SeekFrom::End(by) => self.length.checked_add_signed(by),
+        };
+        self.at = at.ok_or(ErrorKind::InvalidInput)?;
+        Ok(self.at)
+    }
 }

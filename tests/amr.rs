@@ -136,3 +136,60 @@ fn what_is_not_right_is_an_error_and_never_a_panic() {
         }
     }
 }
+
+/// Inside of a 3GP, as phones record. The samples are the same as those of the file that it was made from
+#[test]
+fn it_reads_the_ones_in_a_3gp() {
+    for (name, original) in [("narrow.3gp", "narrow.amr"), ("wide.3gp", "wide.awb")] {
+        let (data, original) = (file(name), file(original));
+        let mut reader = open(&data);
+        assert!(reader.is_mp4() && !open(&original).is_mp4());
+        let all = rest(&mut open(&original));
+        let samples = rest(&mut reader);
+        let expected = 2 * reader.band().sample_rate() as usize;
+        assert_eq!((samples.len(), reader.frames()), (expected, expected as u64), "{name}");
+        assert!(samples == all[..expected], "{name}");
+        for to in [0, 1, 7_777, expected as u64 - 1, expected as u64] {
+            let mut same = open(&original);
+            reader.seek(to).unwrap();
+            same.seek(to).unwrap();
+            assert_eq!(reader.position(), to);
+            let samples = rest(&mut reader);
+            assert!(samples == rest(&mut same)[..expected - to as usize], "{name} from {to}");
+        }
+    }
+}
+
+/// The tables of where the pieces are can say anything
+#[test]
+fn a_3gp_that_is_wrong_does_not_panic_and_ends() {
+    let good = file("narrow.3gp");
+    let place = |kind: &[u8; 4]| good.windows(4).position(|w| w == kind).unwrap() + 4;
+    // Samples of the largest size: what is given is never more than what the file has
+    let mut same = good.clone();
+    same[place(b"stsz") + 4..][..4].copy_from_slice(&u32::MAX.to_be_bytes());
+    same[place(b"stsz") + 8..][..4].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert!(open(&same).frames() < 3 * 8000);
+    let no_audio = [&good[..place(b"stsd") + 12], b"mp4a", &good[place(b"stsd") + 16..]].concat();
+    let error = Reader::open(Cursor::new(no_audio)).err();
+    assert_eq!(error, Some(Error::Invalid("an MP4 without AMR")));
+
+    let mut random = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |below: usize| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        (random >> 20) as usize % below
+    };
+    let moov = place(b"moov");
+    for i in 0..3000 {
+        let mut bad = good.clone();
+        for _ in 0..1 + next(6) {
+            let at = if i % 4 == 0 { next(bad.len()) } else { moov + next(bad.len() - moov) };
+            bad[at] = next(256) as u8;
+        }
+        if let Ok(mut reader) = Reader::open(Cursor::new(bad)) {
+            let _ = (reader.next_frame().is_ok(), reader.seek(5000), reader.next_frame().is_ok());
+        }
+    }
+}

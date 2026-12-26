@@ -16,7 +16,7 @@ Es una primera versión, la 0.1.0, y su interfaz puede cambiar. Nepantla ya la u
 | DTS-HD Master Audio | Sin pérdida, idéntico al original hasta 96 kHz, si no lleva núcleo DTS. Con núcleo, casi | ETSI TS 102 114, apartados 7 y 8 |
 | ADPCM | El de la IMA y el de Microsoft, en WAV, con saltos exactos | Microsoft, *Multimedia Data Standards Update* |
 | Musepack | Las versiones 7 y 8, con saltos y con la duración exacta | Pasado a Rust desde libmpcdec (BSD) |
-| AMR | De banda estrecha (`.amr`, 8 kHz) y ancha (`.awb`, 16 kHz), con saltos y la duración exacta | Pasado a Rust desde opencore-amr (Apache 2.0) |
+| AMR | De banda estrecha (`.amr`, 8 kHz) y ancha (`.awb`, 16 kHz), también dentro de un 3GP o MP4, con saltos y la duración exacta | Pasado a Rust desde opencore-amr (Apache 2.0) |
 | Speex | Todos sus modos, de 8 a 32 kHz y más, mono y estéreo, con saltos y la duración exacta | Pasado a Rust desde libspeex (BSD) |
 
 Y lo que hace falta de algunos contenedores y formatos que ya decodifican otros:
@@ -24,7 +24,7 @@ Y lo que hace falta de algunos contenedores y formatos que ya decodifican otros:
 | Módulo | Para qué |
 |---|---|
 | `aac` | Saber si un AAC es en realidad HE-AAC, que muchos archivos no lo dicen |
-| `matroska` | Las pistas y los paquetes de un MKA, MKV o WebM, con saltos exactos, con índice o sin él, y también cortado |
+| `matroska` | Las pistas y los paquetes de un MKA, MKV o WebM, con saltos exactos, con índice o sin él, y también cortado. También su título, sus etiquetas y su carátula |
 | `mp4` | Lo que el codificador agregó al principio y al final de un M4A (su lista de edición), para que no haya cortes entre canciones |
 | `mpeg` | Las tramas de un MP1, MP2 o MP3 y lo que dura de verdad, aunque no lo diga (VBR sin `Xing`) o lo diga mal (varios archivos pegados), y dónde empieza cada uno si cambian de formato |
 | `flac` | Las tramas de FLAC, de 4 a 32 bits, en enteros. También las de 32 bits con los canales juntos, que piden 33 |

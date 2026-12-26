@@ -15,3 +15,6 @@ mistakes of that library corrected, because this one does not have them:
   done as 3GPP TS 26.191 says (6.2.3).
 - Some numbers go around instead of stopping at their limit when they are rounded, and some shifts of 16 or more bits do
   not shift that much.
+
+`narrow.3gp` and `wide.3gp` are the first 2 seconds of `narrow.amr` and `wide.awb` in a 3GP, made with ffmpeg
+(`-t 2 -c copy`).
