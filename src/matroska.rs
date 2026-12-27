@@ -56,6 +56,8 @@ pub struct Audio {
 pub struct Track {
     /// Its number, which is in every packet
     pub number: u64,
+    /// The one that the tags use for it
+    uid: u64,
     /// What it has
     pub kind: TrackKind,
     /// How it is coded: `A_FLAC`, `A_OPUS`, `V_VP9`…
@@ -76,6 +78,44 @@ pub struct Track {
     pub encoded: bool,
     /// What was taken out of the start of every frame, and has to be put back
     stripped: Vec<u8>,
+}
+
+/// What a tag is about
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// All of the file
+    File,
+    /// A track, with its number
+    Track(u64),
+    /// A chapter, an edition or an attachment, or a track that is not there
+    Other,
+}
+
+/// Something that the file says about itself
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tag {
+    /// `ARTIST`, `TITLE`… as it is written
+    pub name: String,
+    /// What it says. The ones that are not text are left out
+    pub value: String,
+    /// At which level: 50 is the album and 30 the song. The standard says that it is 50 if the file does not say it, but the
+    /// ones of ffmpeg do not say it and mix both, so here it is `None`
+    pub level: Option<u64>,
+    /// What it is about
+    pub target: Target,
+}
+
+/// An image that goes with the file, like the cover
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    /// The name of its file, which for a cover is `cover.jpg` or similar. Empty if it was in a track
+    pub name: String,
+    /// What it is, if it says so
+    pub description: String,
+    /// `image/jpeg`, `image/png`…
+    pub media_type: String,
+    /// The file of the image
+    pub data: Vec<u8>,
 }
 
 /// A frame of a track
@@ -114,6 +154,7 @@ pub struct Reader<R> {
     source: Source<R>,
     time_unit: u64,
     duration: Option<f64>,
+    title: Option<String>,
     tracks: Vec<Track>,
     cues: Vec<Cue>,
     /// Where the elements that are neither packets nor how to find them are, in order
@@ -144,9 +185,11 @@ mod id {
     pub const INFO: u32 = 0x1549_a966;
     pub const TIMESTAMP_SCALE: u32 = 0x2a_d7b1;
     pub const DURATION: u32 = 0x4489;
+    pub const TITLE: u32 = 0x7ba9;
     pub const TRACKS: u32 = 0x1654_ae6b;
     pub const TRACK_ENTRY: u32 = 0xae;
     pub const TRACK_NUMBER: u32 = 0xd7;
+    pub const TRACK_UID: u32 = 0x73c5;
     pub const TRACK_TYPE: u32 = 0x83;
     pub const FLAG_DEFAULT: u32 = 0x88;
     pub const DEFAULT_DURATION: u32 = 0x23_e383;
@@ -180,8 +223,23 @@ mod id {
     pub const BLOCK_DURATION: u32 = 0x9b;
     pub const DISCARD_PADDING: u32 = 0x75a2;
     pub const ATTACHMENTS: u32 = 0x1941_a469;
+    pub const ATTACHED_FILE: u32 = 0x61a7;
+    pub const FILE_DESCRIPTION: u32 = 0x467e;
+    pub const FILE_NAME: u32 = 0x466e;
+    pub const FILE_MEDIA_TYPE: u32 = 0x4660;
+    pub const FILE_DATA: u32 = 0x465c;
     pub const CHAPTERS: u32 = 0x1043_a770;
     pub const TAGS: u32 = 0x1254_c367;
+    pub const TAG: u32 = 0x7373;
+    pub const TARGETS: u32 = 0x63c0;
+    pub const TARGET_TYPE_VALUE: u32 = 0x68ca;
+    pub const TAG_TRACK_UID: u32 = 0x63c5;
+    pub const TAG_EDITION_UID: u32 = 0x63c9;
+    pub const TAG_CHAPTER_UID: u32 = 0x63c4;
+    pub const TAG_ATTACHMENT_UID: u32 = 0x63c6;
+    pub const SIMPLE_TAG: u32 = 0x67c8;
+    pub const TAG_NAME: u32 = 0x45a3;
+    pub const TAG_STRING: u32 = 0x4487;
     pub const VOID: u32 = 0xec;
     pub const CRC_32: u32 = 0xbf;
 
@@ -191,6 +249,9 @@ mod id {
 
 /// How much damage is skipped when seeking, before giving up
 const MOST_DAMAGE: usize = 1000;
+
+/// How many packets are looked at to find an image that is in a track. It is the first one of the track, at the start
+const MOST_BEFORE_IMAGE: usize = 1000;
 
 /// The largest thing that is read whole, other than the frames: the index of a very long file
 const LARGEST: u64 = 64 << 20;
@@ -263,6 +324,7 @@ fn read_track(data: &[u8]) -> Track {
     for (id, data) in inside(data) {
         match id {
             id::TRACK_NUMBER => track.number = unsigned(data),
+            id::TRACK_UID => track.uid = unsigned(data),
             id::TRACK_TYPE => {
                 track.kind = match unsigned(data) {
                     1 => TrackKind::Video,
@@ -323,6 +385,30 @@ fn stripped(encoding: &[u8]) -> Option<Vec<u8>> {
         .then(|| find(id::CONTENT_COMP_SETTINGS).unwrap_or(&[]).to_vec())
 }
 
+/// The tags of one `Tag`, all with the same target
+fn read_tag(data: &[u8], tracks: &[Track], tags: &mut Vec<Tag>) {
+    let (mut level, mut target) = (None, Target::File);
+    for (id, data) in inside(data).filter(|(id, _)| *id == id::TARGETS).flat_map(|(_, targets)| inside(targets)) {
+        match id {
+            id::TARGET_TYPE_VALUE => level = Some(unsigned(data)),
+            // 0 is all of them
+            id::TAG_TRACK_UID | id::TAG_EDITION_UID | id::TAG_CHAPTER_UID | id::TAG_ATTACHMENT_UID
+                if unsigned(data) != 0 =>
+            {
+                let track = tracks.iter().find(|t| id == id::TAG_TRACK_UID && t.uid == unsigned(data));
+                target = track.map_or(Target::Other, |t| Target::Track(t.number));
+            }
+            _ => {}
+        }
+    }
+    for (_, tag) in inside(data).filter(|(id, _)| *id == id::SIMPLE_TAG) {
+        let find = |wanted: u32| inside(tag).find(|(id, _)| *id == wanted).map(|(_, data)| text(data));
+        if let (Some(name), Some(value)) = (find(id::TAG_NAME), find(id::TAG_STRING)) {
+            tags.push(Tag { name, value, level, target });
+        }
+    }
+}
+
 fn read_cues(data: &[u8]) -> Vec<Cue> {
     let points = inside(data).filter(|(id, _)| *id == id::CUE_POINT);
     let mut cues: Vec<Cue> = points
@@ -361,6 +447,7 @@ impl<R: Read + Seek> Reader<R> {
             source,
             time_unit: 1_000_000,
             duration: None,
+            title: None,
             tracks: Vec::new(),
             cues: Vec::new(),
             others: Vec::new(),
@@ -429,6 +516,7 @@ impl<R: Read + Seek> Reader<R> {
                 for (id, data) in inside(&data) {
                     match id {
                         id::TIMESTAMP_SCALE => self.time_unit = unsigned(data).max(1),
+                        id::TITLE => self.title = Some(text(data)).filter(|t| !t.is_empty()),
                         id::DURATION => self.duration = Some(float(data)).filter(|d| d.is_finite() && *d > 0.0),
                         _ => {}
                     }
@@ -466,9 +554,89 @@ impl<R: Read + Seek> Reader<R> {
         self.duration
     }
 
+    /// The title of the file, which is not in the tags
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    /// The tags, in the order of the file
+    pub fn tags(&mut self) -> Result<Vec<Tag>> {
+        let mut tags = Vec::new();
+        for data in self.contents(id::TAGS)? {
+            for (_, tag) in inside(&data).filter(|(id, _)| *id == id::TAG) {
+                read_tag(tag, &self.tracks, &mut tags);
+            }
+        }
+        Ok(tags)
+    }
+
+    /// The images that are attached to the file. If there are none, the one of a track that has only an image, which is how
+    /// ffmpeg copies a cover. What comes next does not change
+    pub fn pictures(&mut self) -> Result<Vec<Picture>> {
+        let mut pictures = Vec::new();
+        for data in self.contents(id::ATTACHMENTS)? {
+            for (_, file) in inside(&data).filter(|(id, _)| *id == id::ATTACHED_FILE) {
+                let find = |wanted: u32| inside(file).find(|(id, _)| *id == wanted).map_or(&[][..], |(_, data)| data);
+                let (media_type, data) = (text(find(id::FILE_MEDIA_TYPE)), find(id::FILE_DATA));
+                if media_type.starts_with("image/") && !data.is_empty() {
+                    let (name, description) = (text(find(id::FILE_NAME)), text(find(id::FILE_DESCRIPTION)));
+                    pictures.push(Picture { name, description, media_type, data: data.to_vec() });
+                }
+            }
+        }
+        if pictures.is_empty() {
+            let before = (self.at, self.cluster, self.cut, std::mem::take(&mut self.waiting));
+            (self.at, self.cluster) = (self.first_cluster, None);
+            let found = self.picture_in_a_track();
+            (self.at, self.cluster, self.cut, self.waiting) = before;
+            pictures.extend(found?);
+        }
+        Ok(pictures)
+    }
+
+    fn picture_in_a_track(&mut self) -> Result<Option<Picture>> {
+        // The second one is how ffmpeg writes what does not have a name in Matroska, like PNG
+        let can_be = |t: &&Track| {
+            t.kind == TrackKind::Video && !t.encoded && ["V_MJPEG", "V_MS/VFW/FOURCC"].contains(&&t.codec[..])
+        };
+        let mut tracks: Vec<u64> = self.tracks.iter().filter(can_be).map(|t| t.number).collect();
+        for _ in 0..MOST_BEFORE_IMAGE {
+            if tracks.is_empty() {
+                break;
+            }
+            let packet = match self.next_packet() {
+                Ok(Some(packet)) => packet,
+                Ok(None) => break,
+                Err(e @ Error::Io(_)) => return Err(e),
+                Err(_) => continue,
+            };
+            let Some(i) = tracks.iter().position(|t| *t == packet.track) else { continue };
+            tracks.remove(i);
+            let media_type = match &packet.data[..] {
+                [0xff, 0xd8, 0xff, ..] => "image/jpeg",
+                [0x89, b'P', b'N', b'G', ..] => "image/png",
+                _ => continue,
+            };
+            let (name, description) = (String::new(), String::new());
+            return Ok(Some(Picture { name, description, media_type: media_type.into(), data: packet.data }));
+        }
+        Ok(None)
+    }
+
+    /// What is in each one of the elements of a type, of the ones next to the packets. The ones that are too large are left out
+    fn contents(&mut self, wanted: u32) -> Result<Vec<Vec<u8>>> {
+        let mut all = Vec::new();
+        for (at, end) in self.others.clone() {
+            if let Some(e) = self.element(at)?.filter(|e| e.id == wanted && end - e.start <= LARGEST) {
+                all.push(content(&mut self.source, e.start, end)?);
+            }
+        }
+        Ok(all)
+    }
+
     /// The same file without its packets, which is small: it only has what goes next to them, like the tags, the chapters and
-    /// the images. It is for getting them with another library, since this one does not read them. It is a whole file even if
-    /// this one is cut short, with what is left of it
+    /// the images. It is for getting with another library what this one does not read, like the chapters. It is a whole file
+    /// even if this one is cut short, with what is left of it
     pub fn without_packets(&mut self) -> Result<Vec<u8>> {
         let mut file = content(&mut self.source, 0, self.head)?;
         // Without saying how large it is

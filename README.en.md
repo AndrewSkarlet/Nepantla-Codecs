@@ -15,7 +15,7 @@ This is a first version, 0.1.0, and its interface may change. Nepantla already u
 | DTS-HD Master Audio | Lossless, the same as the original up to 96 kHz, if it has no DTS core. With one, almost | ETSI TS 102 114, clauses 7 and 8 |
 | ADPCM | The ones of the IMA and of Microsoft, in WAV, with exact seeks | Microsoft, *Multimedia Data Standards Update* |
 | Musepack | Stream versions 7 and 8, with exact seeks and length | Ported to Rust from libmpcdec (BSD) |
-| AMR | Narrowband (`.amr`, 8 kHz) and wideband (`.awb`, 16 kHz), with seeks and the exact length | Ported to Rust from opencore-amr (Apache 2.0) |
+| AMR | Narrowband (`.amr`, 8 kHz) and wideband (`.awb`, 16 kHz), also inside a 3GP or MP4, with seeks and the exact length | Ported to Rust from opencore-amr (Apache 2.0) |
 | Speex | All its modes, from 8 to 32 kHz and more, mono and stereo, with seeks and the exact length | Ported to Rust from libspeex (BSD) |
 
 And what is needed of some containers and formats that others already decode:
@@ -23,7 +23,7 @@ And what is needed of some containers and formats that others already decode:
 | Module | What for |
 |---|---|
 | `aac` | Whether AAC is in fact HE-AAC, which many files do not say |
-| `matroska` | The tracks and the packets of an MKA, MKV or WebM, with exact seeks, with an index or without it, and also cut short |
+| `matroska` | The tracks and the packets of an MKA, MKV or WebM, with exact seeks, with an index or without it, and also cut short. Also its title, its tags and its cover |
 | `mp4` | What the encoder added at the start and at the end of an M4A (its edit list), for songs to follow each other with no gap |
 | `mpeg` | The frames of an MP1, MP2 or MP3 and how long it really is, even if it does not say so (VBR without `Xing`) or it is wrong (several files put together), and where each one starts if their format changes |
 | `flac` | The frames of FLAC, of 4 to 32 bits, in whole numbers. Also the ones of 32 bits with the channels joined, which need 33 |

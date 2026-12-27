@@ -41,7 +41,7 @@ borra, y un fallo que enseñe algo se anota.
 
 | Qué | Valor |
 |---|---|
-| Versión | 0.1.0, sin publicar en crates.io |
+| Versión | 0.2.0, sin publicar en crates.io (la 0.1.0 tampoco se publicó) |
 | Rust | Mínimo 1.80. El estilo (`fmt` y `clippy`) se revisa con 1.100 fijo |
 | Licencia | `MPL-2.0 AND BSD-3-Clause AND Apache-2.0` |
 | Salida | `f32` entrelazadas, ±1.0, todos los canales en el orden de un WAV, sin mezclar a estéreo |
@@ -61,11 +61,11 @@ borra, y un fallo que enseñe algo se anota.
 | `dts` (núcleo y Master Audio) | ETSI TS 102 114 V1.6.1 | Sí: `.dts`, `.dtshd`, WAV de CD y Matroska |
 | `musepack` (versiones 7 y 8) | libmpcdec r495, BSD | Sí |
 | `speex` | libspeex 1.2.1, BSD | Sí |
-| `amr` (banda estrecha y ancha) | opencore-amr 0.1.6, Apache 2.0 | Sí, en `.amr` y `.awb`; dentro de 3GP, no (pendiente 1) |
+| `amr` (banda estrecha y ancha) | opencore-amr 0.1.6, Apache 2.0 | Sí, en `.amr`, `.awb`, y dentro de 3GP y MP4 |
 | `adpcm` (IMA y Microsoft, en WAV) | Microsoft, *Multimedia Data Standards Update* | Sí |
-| `matroska` | RFC 9559 y RFC 8794 | Sí. Las etiquetas las lee Symphonia, de `without_packets()` |
+| `matroska` | RFC 9559 y RFC 8794 | Sí, también las etiquetas y la carátula. Los capítulos los lee Symphonia, de `without_packets()` |
 | `mpeg` (tramas de MP1, MP2 y MP3; no decodifica) | — | Sí, en los que no dicen cuánto duran, y para separar los pegados de distinto formato (`parts`) |
-| `mp4` (lista de edición) | — | Sí |
+| `mp4` (lista de edición, y las muestras de una pista de AMR) | — | Sí |
 | `pcm` (AIFF, CAF y RF64) | — | Sí: RF64, y los otros solo si están cortados |
 | `flac` (tramas, de hasta 32 bits) | RFC 9639 | Sí, solo en los de 32 bits: lo demás, Symphonia |
 | `ogg` (última página entera, y canciones pegadas) | — | Sí, en los cortados y en los encadenados |
@@ -93,7 +93,7 @@ cargo +1.100 doc --no-deps
 cargo +1.80 build
 ```
 
-**107 pruebas y 14 ejemplos de la documentación, 0 fallos.** No encadenes el push con `;` detrás de las pruebas: usa `&&`, o
+**113 pruebas y 14 ejemplos de la documentación, 0 fallos.** No encadenes el push con `;` detrás de las pruebas: usa `&&`, o
 mira el código de salida.
 
 - **Archivos de prueba.** Solo tonos y ruido generados, en `tests/<formato>/`, con un README que dice cómo se hicieron. Las
@@ -146,9 +146,8 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 
 ### De la librería, por importancia
 
-1. **AMR dentro de 3GP o MP4**, que es como graban algunos teléfonos, y como vienen los `.awb` de FFmpeg. `amr::Decoder` ya
-   sirve; falta quien lea los paquetes: `mp4` solo lee la lista de edición, y Symphonia no reconoce `samr` ni `sawb`.
-   Nepantla dice «no tiene pista de audio».
+1. **AMR en un 3GP por fragmentos:** no suena (`Samples`, en `src/mp4.rs`, solo lee las tablas del `moov`), y no se usa su lista de edición. No se probó con
+   grabaciones de un teléfono: los de las pruebas los armó ffmpeg con `-c copy`.
 2. **DTS, lo que suena solo con su núcleo:** DTS-ES, 96/24, High Resolution, y Master Audio a más frecuencia que su núcleo.
    DTS Express no suena. Está en la norma (apartados 6 y 9). DTS-HD de más de 24 bits o con grupos de canales distintos,
    tampoco.
@@ -156,7 +155,7 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 4. **E-AC-3 sin comprobar:** acople mejorado, inversión de fase y deltas de asignación de bits. Siguen la norma, pero no
    apareció ningún archivo que los use. No está el arreglo del ruido antes de los golpes (E.2.7), que es opcional. De Atmos
    suena la mezcla, no los objetos.
-5. **Matroska:** no lee etiquetas ni carátulas, y no descomprime pistas en zlib (`Track::encoded`).
+5. **Matroska:** no descomprime pistas en zlib (`Track::encoded`), y no lee los capítulos.
 6. **AC-3 dentro de un WAV** (IEC 61937): no se reconoce ni se probó.
 7. **Pruebas que faltan:** el detector de HE-AAC solo tiene tramas sintéticas en el repo (con archivos reales se probó en
     local); en 32 bits compila, y las pruebas no se han corrido.
@@ -171,8 +170,6 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
   Symphonia).
 - **Textos de licencia.** «Ver licencias» en Acerca de dice «Próximamente». BSD y Apache piden que su texto acompañe a la
   app, y la MPL, decir dónde está el código: hay que ponerlo antes de repartirla. Están en `LICENSES/`.
-- **MKA hechos con ffmpeg:** no salen el título, el álbum ni la carátula, y el artista aparece como artista del álbum. Ya
-  pasaba antes.
 - **DST:** Andrew ya leyó la norma (ISO/IEC 14496-3:2019, subparte 10) en una biblioteca y pasó notas con sus palabras (pendiente 8). Los detalles, en
   `docs/ESTADO-codecs.md` de Nepantla. Ojo: `dst-decoder` y `sacd-rs` dicen Apache 2.0, pero vienen de `sacd-ripper`.
 - **ISO de SACD:** `sacd` ya la lee. Falta ver discos con títulos en japonés, con multicanal sin comprimir y de 4 u 8 GB enteros.
@@ -197,6 +194,8 @@ Los programas de comparación no están en el repo. Se compilan de las fuentes o
 - libmpc trae una cabecera LGPL (`minimax.h`) y un `crc32.c` sin licencia clara. No se portaron.
 
 **Nuestros**
+- ffmpeg no dice a qué nivel va cada etiqueta de un Matroska, y la norma manda leerlo como «del álbum»: el artista de la canción salía como el del disco. Y pone el
+  título fuera de las etiquetas, y la carátula, si se copia, como una pista de video. **Lo que un programa muy usado hace distinto de la norma se lee como él.**
 - En Matroska, un grupo dañado que decía terminar antes de su propia marca hacía que la búsqueda volviera atrás sin fin. La prueba de basura buscaba una sola
   vez por archivo y no lo encontró. **Lo que avanza por lo que dice el archivo comprueba que de verdad avanza.**
 - El margen al final de una trama de DST se midió con dos archivos, y el 0,6 % de un disco comercial no cabía: se oía como detalles que faltaban.
@@ -259,11 +258,10 @@ lo decodifica Android.
 
 Ninguna está aprobada: hay que preguntar antes de empezarlas.
 
-1. **Que `mp4` entregue paquetes.** Resolvería AMR en 3GP, y quizá los HE-AAC que Symphonia no abre.
-2. **Etiquetas y carátula en `matroska`**, para arreglar los MKA de ffmpeg en Nepantla.
-3. **Publicar la 0.1.0:** con el PR a `main` unido, etiqueta y registro de cambios. Después, crates.io.
-4. **Más ejemplos:** sacar una pista de un MKA y decodificarla, y saltar a un punto.
-5. **Prueba con datos basura más larga en GitHub**, una vez por semana, y las pruebas en 32 bits.
-6. **Medir en un teléfono** cuánta batería gasta cada formato. Cuánto tarda ya está medido (arriba).
-7. **Las extensiones de DTS** (96/24, ES, High Resolution, Express), solo si alguien tiene archivos así. Express está entero en la norma
+1. **Que `mp4` entregue los paquetes de cualquier pista.** Quizá resolvería los HE-AAC que Symphonia no abre.
+2. **Publicar la 0.2.0:** con el PR a `main` unido, etiqueta y registro de cambios. Después, crates.io.
+3. **Más ejemplos:** sacar una pista de un MKA y decodificarla, y saltar a un punto.
+4. **Prueba con datos basura más larga en GitHub**, una vez por semana, y las pruebas en 32 bits.
+5. **Medir en un teléfono** cuánta batería gasta cada formato. Cuánto tarda ya está medido (arriba).
+6. **Las extensiones de DTS** (96/24, ES, High Resolution, Express), solo si alguien tiene archivos así. Express está entero en la norma
    (apartado 9); para unir las bandas de 192 kHz, la norma no da el filtro.

@@ -1,6 +1,6 @@
 [package]
 name = "nepantla-codecs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.80"
 license = "MPL-2.0 AND BSD-3-Clause AND Apache-2.0"
@@ -20,7 +20,7 @@ ac3 = []
 # ADPCM of the IMA and of Microsoft, in WAV files
 adpcm = []
 # AMR and AMR-WB. Under the Apache License 2.0 of the library it comes from
-amr = []
+amr = ["mp4"]
 # DST, the compression of the Super Audio CD. Some of its options are not decoded
 dst = []
 # DTS (Coherent Acoustics) and DTS-HD Master Audio

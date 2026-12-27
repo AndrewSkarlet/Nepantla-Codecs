@@ -7,7 +7,7 @@
 //! The decoders are a port of the ones of OpenCORE (opencore-amr), which are under the Apache License 2.0, and so are the
 //! files that say so. They give the same samples, bit by bit, except where the original is wrong (see the README).
 //!
-//! A [`Reader`] is for files (`.amr` and `.awb`), and a [`Decoder`] for the packets of other containers, like 3GP and MP4.
+//! A [`Reader`] is for files (`.amr` and `.awb`, and also 3GP and MP4), and a [`Decoder`] for the packets of other containers.
 //!
 //! ```no_run
 //! use nepantla_codecs::amr::Reader;
@@ -28,6 +28,7 @@ use std::io::{Read, Seek};
 
 use self::narrow::Narrow;
 use self::wide::Wide;
+use crate::mp4::Samples;
 use crate::source::Source;
 use crate::{AudioBuffer, Channels, Error, Result};
 
@@ -163,9 +164,10 @@ const RUN_UP: u64 = 50;
 /// A pause longer than this, in frames, is not worth it
 const LONGEST_PAUSE: u64 = 1500;
 
-/// Reads a file, `.amr` or `.awb`
+/// Reads a file: `.amr`, `.awb`, or a 3GP or MP4 with a track of AMR
 pub struct Reader<R> {
-    source: Source<R>,
+    source: Source<Samples<R>>,
+    is_mp4: bool,
     decoder: Decoder,
     /// Where one of each [`STEP`] frames is
     index: Vec<u64>,
@@ -180,10 +182,18 @@ pub struct Reader<R> {
 }
 
 impl<R: Read + Seek> Reader<R> {
-    /// Opens a file. It goes through all of it, because only so it knows how long it is
-    pub fn open(reader: R) -> Result<Self> {
-        let mut source = Source::new(reader);
-        let start = source.bytes(0, 15)?;
+    /// Opens a file. It goes through all of it, because only so it knows how long it is. A 3GP or MP4 that was written in
+    /// fragments is not supported
+    pub fn open(mut reader: R) -> Result<Self> {
+        let start = Source::new(&mut reader).bytes(0, 15)?.to_vec();
+        let is_mp4 = matches!(start.get(4..8), Some(b"ftyp" | b"moov"));
+        if is_mp4 {
+            // Its samples are frames as in a file, without what goes before them (3GPP TS 26.244)
+            let track = Samples::of_track(reader, &[*b"samr", *b"sawb"])?;
+            let (codec, samples) = track.ok_or(Error::Invalid("an MP4 without AMR"))?;
+            let band = if &codec == b"samr" { Band::Narrow } else { Band::Wide };
+            return Self::of_frames(Source::new(samples), band, 0, is_mp4);
+        }
         let (band, start) = if start.starts_with(b"#!AMR\n") {
             (Band::Narrow, 6)
         } else if start.starts_with(b"#!AMR-WB\n") {
@@ -193,6 +203,10 @@ impl<R: Read + Seek> Reader<R> {
         } else {
             return Err(Error::Invalid("that is not an AMR file"));
         };
+        Self::of_frames(Source::new(Samples::whole(reader)), band, start, is_mp4)
+    }
+
+    fn of_frames(mut source: Source<Samples<R>>, band: Band, start: u64, is_mp4: bool) -> Result<Self> {
         let (mut index, mut count, mut at) = (Vec::new(), 0, start);
         let length = source.length()?;
         // What comes after something that is not a frame can not be read, nor can the last one if a part of it is missing
@@ -207,12 +221,17 @@ impl<R: Read + Seek> Reader<R> {
             at += size as u64;
         }
         let decoder = Decoder::new(band);
-        Ok(Self { source, decoder, index, count, next: 0, at: start, from: 0, out: AudioBuffer::default() })
+        Ok(Self { source, is_mp4, decoder, index, count, next: 0, at: start, from: 0, out: AudioBuffer::default() })
     }
 
     /// Which one of the two codecs it is
     pub fn band(&self) -> Band {
         self.decoder.band
+    }
+
+    /// Whether it is a 3GP or MP4
+    pub fn is_mp4(&self) -> bool {
+        self.is_mp4
     }
 
     /// Samples in the whole file
